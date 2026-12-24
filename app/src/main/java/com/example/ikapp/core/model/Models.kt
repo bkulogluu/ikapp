@@ -202,6 +202,13 @@ data class CustomQuestionItem(
     val isUnlocked: Boolean get() = myAnswer != null && partnerHasAnswered && partnerAnswer != null
 }
 
+data class TouchSyncState(
+    val myHolding: Boolean = false,
+    val partnerHolding: Boolean = false,
+    val bothHolding: Boolean = false,
+    val partnerHoldStartedAtMillis: Long = 0L
+)
+
 data class IkappUiState(
     val hasSeenOnboarding: Boolean = false,
     val apiBaseUrl: String = "",
@@ -225,6 +232,7 @@ data class IkappUiState(
     val dailyPhotos: List<DailyPhotoItem> = emptyList(),
     val voiceNotes: List<VoiceNoteItem> = emptyList(),
     val incomingNudgeEvent: NudgeItem? = null,
+    val partnerTouchHolding: Boolean = false,
     val securitySettings: SecuritySettings = SecuritySettings(),
     val isLocked: Boolean = false
 ) {

@@ -10,6 +10,8 @@ const RATE_LIMIT_WINDOW_MS = 10 * 60 * 1000;
 const RATE_LIMIT_MAX_ATTEMPTS = 20;
 const MAX_MEDIA_BASE64_LEN = 350_000;
 const NUDGE_COOLDOWN_MS = 3_000;
+const TOUCH_HOLD_LEASE_MS = 4_500;
+const TOUCH_NOTIFY_WINDOW_MS = 15_000;
 const ALLOWED_EVENT_TYPES = new Set(["MEETING", "ANNIVERSARY", "BIRTHDAY", "CUSTOM"]);
 const ALLOWED_MOODS = new Set(["HAPPY", "MISSING_YOU", "IN_LOVE", "TIRED", "EXCITED", "CALM"]);
 
@@ -284,6 +286,14 @@ async function buildCoupleState(env, me, dateKey) {
   }
 
   const customQuestions = await buildCustomQuestions(env, me.couple_id, me.device_token);
+  const partnerTouchRow = await env.DB.prepare(
+    "SELECT display_name, is_holding, hold_started_at, updated_at FROM touch_presence WHERE couple_id = ? AND device_token <> ? LIMIT 1"
+  ).bind(me.couple_id, me.device_token).first();
+  const partnerTouchHolding = Boolean(
+    partnerTouchRow &&
+    partnerTouchRow.is_holding === 1 &&
+    now - partnerTouchRow.updated_at <= TOUCH_HOLD_LEASE_MS
+  );
 
   return {
     couple: {
@@ -326,7 +336,9 @@ async function buildCoupleState(env, me, dateKey) {
     },
     favoritePhotoIds: favPhotoIds,
     voiceNotes: (voiceNoteRows.results || []).map((r) => mapVoiceNoteMeta(r, me.device_token, now, favVoiceSet)),
-    customQuestions
+    customQuestions,
+    partnerTouchHolding,
+    partnerTouchStartedAt: partnerTouchHolding ? partnerTouchRow.hold_started_at : 0
   };
 }
 
@@ -886,7 +898,7 @@ export default {
 
       // 24) Ultra hafif anlık canlı bildirim nabzı (Arka plan servisi için)
       if (path === "/pulse" && request.method === "GET") {
-        const [nudgeRow, doodleRow, photoRow, voiceRow, customQRow] = await env.DB.batch([
+        const [nudgeRow, doodleRow, photoRow, voiceRow, customQRow, touchRow] = await env.DB.batch([
           env.DB.prepare(
             "SELECT id, device_token, sender_name, message, emoji, created_at FROM nudges WHERE couple_id = ? ORDER BY created_at DESC LIMIT 1"
           ).bind(me.couple_id),
@@ -901,13 +913,18 @@ export default {
           ).bind(me.couple_id),
           env.DB.prepare(
             "SELECT id, device_token, creator_name, question_text, created_at FROM custom_questions WHERE couple_id = ? ORDER BY created_at DESC LIMIT 1"
-          ).bind(me.couple_id)
+          ).bind(me.couple_id),
+          env.DB.prepare(
+            "SELECT display_name, is_holding, hold_started_at, updated_at FROM touch_presence WHERE couple_id = ? AND device_token <> ? LIMIT 1"
+          ).bind(me.couple_id, me.device_token)
         ]);
         const n = nudgeRow.results?.[0] || null;
         const d = doodleRow.results?.[0] || null;
         const p = photoRow.results?.[0] || null;
         const v = voiceRow.results?.[0] || null;
         const q = customQRow.results?.[0] || null;
+        const t = touchRow.results?.[0] || null;
+        const touchActive = Boolean(t && t.is_holding === 1 && now - t.updated_at <= TOUCH_NOTIFY_WINDOW_MS);
         return json({
           serverTime: now,
           latestNudge: n
@@ -924,7 +941,57 @@ export default {
             : null,
           latestCustomQuestion: q
             ? { id: q.id, isMine: q.device_token === me.device_token, creatorName: q.creator_name, questionText: q.question_text, createdAt: q.created_at }
+            : null,
+          activeTouch: touchActive
+            ? { senderName: t.display_name, holdStartedAt: t.hold_started_at, updatedAt: t.updated_at, isMine: false }
             : null
+        });
+      }
+
+      // 25) Eş zamanlı basılı tutma (Birlikte Dokun) — ultra düşük gecikmeli durum & kalp atışı
+      if (path === "/touch" && (request.method === "POST" || request.method === "GET")) {
+        if (request.method === "POST") {
+          const body = await request.json().catch(() => ({}));
+          const isHolding = body.isHolding === true ? 1 : 0;
+          const existing = await env.DB.prepare(
+            "SELECT is_holding, hold_started_at, updated_at FROM touch_presence WHERE couple_id = ? AND device_token = ?"
+          ).bind(me.couple_id, me.device_token).first();
+
+          let holdStartedAt = 0;
+          if (isHolding === 1) {
+            const wasActive = existing && existing.is_holding === 1 && now - existing.updated_at <= TOUCH_HOLD_LEASE_MS && existing.hold_started_at > 0;
+            holdStartedAt = wasActive ? existing.hold_started_at : now;
+          }
+
+          await env.DB.prepare(
+            "INSERT INTO touch_presence (couple_id, device_token, display_name, is_holding, hold_started_at, updated_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(couple_id, device_token) DO UPDATE SET display_name = excluded.display_name, is_holding = excluded.is_holding, hold_started_at = excluded.hold_started_at, updated_at = excluded.updated_at"
+          ).bind(me.couple_id, me.device_token, me.display_name, isHolding, holdStartedAt, now).run();
+        }
+
+        const rows = await env.DB.prepare(
+          "SELECT device_token, display_name, is_holding, hold_started_at, updated_at FROM touch_presence WHERE couple_id = ?"
+        ).bind(me.couple_id).all();
+        let myHolding = false;
+        let partnerHolding = false;
+        let partnerName = null;
+        let partnerHoldStartedAt = 0;
+        for (const r of rows.results || []) {
+          const active = r.is_holding === 1 && now - r.updated_at <= TOUCH_HOLD_LEASE_MS;
+          if (r.device_token === me.device_token) {
+            myHolding = active;
+          } else {
+            partnerHolding = active;
+            partnerName = r.display_name || null;
+            partnerHoldStartedAt = active ? r.hold_started_at : 0;
+          }
+        }
+        return json({
+          myHolding,
+          partnerHolding,
+          bothHolding: myHolding && partnerHolding,
+          partnerName,
+          partnerHoldStartedAt,
+          serverTime: now
         });
       }
 

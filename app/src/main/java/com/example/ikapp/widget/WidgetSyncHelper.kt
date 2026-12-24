@@ -48,6 +48,7 @@ object WidgetSyncHelper {
     private const val KEY_NOTIFIED_PHOTO_TS = "p2_notified_photo_ts"
     private const val KEY_NOTIFIED_VOICE_TS = "p2_notified_voice_ts"
     private const val KEY_NOTIFIED_CUSTOM_Q_TS = "p2_notified_custom_q_ts"
+    private const val KEY_NOTIFIED_TOUCH_TS = "p2_notified_touch_ts"
     private const val KEY_LAST_PULSE_AT = "p2_last_pulse_at"
 
     fun schedulePeriodicSync(context: Context) {
@@ -78,6 +79,7 @@ object WidgetSyncHelper {
             .remove(KEY_NOTIFIED_PHOTO_TS)
             .remove(KEY_NOTIFIED_VOICE_TS)
             .remove(KEY_NOTIFIED_CUSTOM_Q_TS)
+            .remove(KEY_NOTIFIED_TOUCH_TS)
             .remove(KEY_LAST_PULSE_AT)
             .apply()
     }
@@ -102,6 +104,7 @@ object WidgetSyncHelper {
         val lastPhotoTs = prefs.getLong(KEY_NOTIFIED_PHOTO_TS, 0L)
         val lastVoiceTs = prefs.getLong(KEY_NOTIFIED_VOICE_TS, 0L)
         val lastCustomQTs = prefs.getLong(KEY_NOTIFIED_CUSTOM_Q_TS, 0L)
+        val lastTouchTs = prefs.getLong(KEY_NOTIFIED_TOUCH_TS, 0L)
 
         val editor = prefs.edit()
         val now = System.currentTimeMillis()
@@ -113,6 +116,7 @@ object WidgetSyncHelper {
             pulse.latestPhoto?.let { editor.putLong(KEY_NOTIFIED_PHOTO_TS, it.createdAt) }
             pulse.latestVoice?.let { editor.putLong(KEY_NOTIFIED_VOICE_TS, it.createdAt) }
             pulse.latestCustomQuestion?.let { editor.putLong(KEY_NOTIFIED_CUSTOM_Q_TS, it.createdAt) }
+            pulse.activeTouch?.let { editor.putLong(KEY_NOTIFIED_TOUCH_TS, it.holdStartedAt) }
             editor.putBoolean(KEY_SYNC_BASELINE_READY, true).apply()
             return@withLock
         }
@@ -193,6 +197,22 @@ object WidgetSyncHelper {
             }
             if (q.createdAt > lastCustomQTs) {
                 editor.putLong(KEY_NOTIFIED_CUSTOM_Q_TS, q.createdAt)
+            }
+        }
+
+        pulse.activeTouch?.let { t ->
+            if (PartnerNotificationPolicy.shouldNotifyByTimestamp(true, t.isMine, t.holdStartedAt, lastTouchTs)) {
+                HapticAndNotificationHelper.triggerHeartbeatHaptic(appCtx)
+                HapticAndNotificationHelper.showPartnerNotification(
+                    context = appCtx,
+                    id = PartnerNotificationPolicy.uniqueNotificationId("touch", "${t.holdStartedAt}"),
+                    title = "💓 ${t.senderName} şu an basılı tutuyor!",
+                    body = "Aynı anda basılı tutup titreşimi hissetmek için hemen dokun!",
+                    openSection = HapticAndNotificationHelper.SECTION_TOUCH
+                )
+            }
+            if (t.holdStartedAt > lastTouchTs) {
+                editor.putLong(KEY_NOTIFIED_TOUCH_TS, t.holdStartedAt)
             }
         }
 

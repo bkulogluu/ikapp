@@ -20,6 +20,7 @@ import com.example.ikapp.core.model.IkappUiState
 import com.example.ikapp.core.model.MoodType
 import com.example.ikapp.core.model.NudgeItem
 import com.example.ikapp.core.model.PairingCodeInfo
+import com.example.ikapp.core.model.TouchSyncState
 import com.example.ikapp.core.model.UserProfile
 import com.example.ikapp.core.model.VoiceNoteItem
 import com.example.ikapp.core.model.WidgetSnapshot
@@ -103,6 +104,8 @@ interface IkappRepository {
     fun setHapticStrength(strength: HapticStrength)
     fun setNudgeCooldownSeconds(seconds: Int)
     fun setLiveSyncEnabled(enabled: Boolean)
+    suspend fun syncTouchPresence(isHolding: Boolean): RepoResult<TouchSyncState>
+    suspend fun pollTouchPresence(): RepoResult<TouchSyncState>
     suspend fun createCustomQuestion(questionText: String, category: String): RepoResult<Unit>
     suspend fun submitCustomQuestionAnswer(questionId: String, answerText: String): RepoResult<Unit>
     suspend fun deleteCustomQuestion(questionId: String): RepoResult<Unit>
@@ -927,6 +930,66 @@ class LocalIkappRepository(
         }
     }
 
+    override suspend fun syncTouchPresence(isHolding: Boolean): RepoResult<TouchSyncState> {
+        val baseUrl = _state.value.apiBaseUrl
+        val token = _state.value.currentUser?.deviceToken.orEmpty()
+        if (baseUrl.isBlank() || token.isBlank()) {
+            val partnerHolding = _state.value.partnerTouchHolding
+            return RepoResult.Success(
+                TouchSyncState(
+                    myHolding = isHolding,
+                    partnerHolding = partnerHolding,
+                    bothHolding = isHolding && partnerHolding
+                )
+            )
+        }
+        return when (val res = d1Client.updateTouchPresence(baseUrl, token, isHolding)) {
+            is RepoResult.Error -> res
+            is RepoResult.Success -> {
+                val d = res.data
+                updateState { it.copy(partnerTouchHolding = d.partnerHolding) }
+                RepoResult.Success(
+                    TouchSyncState(
+                        myHolding = d.myHolding,
+                        partnerHolding = d.partnerHolding,
+                        bothHolding = d.bothHolding,
+                        partnerHoldStartedAtMillis = d.partnerHoldStartedAt
+                    )
+                )
+            }
+        }
+    }
+
+    override suspend fun pollTouchPresence(): RepoResult<TouchSyncState> {
+        val baseUrl = _state.value.apiBaseUrl
+        val token = _state.value.currentUser?.deviceToken.orEmpty()
+        if (baseUrl.isBlank() || token.isBlank()) {
+            val partnerHolding = _state.value.partnerTouchHolding
+            return RepoResult.Success(
+                TouchSyncState(
+                    myHolding = false,
+                    partnerHolding = partnerHolding,
+                    bothHolding = false
+                )
+            )
+        }
+        return when (val res = d1Client.fetchTouchPresence(baseUrl, token)) {
+            is RepoResult.Error -> res
+            is RepoResult.Success -> {
+                val d = res.data
+                updateState { it.copy(partnerTouchHolding = d.partnerHolding) }
+                RepoResult.Success(
+                    TouchSyncState(
+                        myHolding = d.myHolding,
+                        partnerHolding = d.partnerHolding,
+                        bothHolding = d.bothHolding,
+                        partnerHoldStartedAtMillis = d.partnerHoldStartedAt
+                    )
+                )
+            }
+        }
+    }
+
     override suspend fun createCustomQuestion(questionText: String, category: String): RepoResult<Unit> {
         val cleanText = questionText.trim().take(240)
         if (cleanText.length < 5) {
@@ -1480,6 +1543,14 @@ class LocalIkappRepository(
                     createdAt = q.createdAtMillis
                 )
             }
+            val activeTouch = if (dto.partnerTouchHolding && dto.partnerTouchStartedAt > 0L) {
+                D1PulseTouchDto(
+                    senderName = couple.partnerName,
+                    holdStartedAt = dto.partnerTouchStartedAt,
+                    updatedAt = now,
+                    isMine = false
+                )
+            } else null
             WidgetSyncHelper.processPulseNotifications(
                 context = context,
                 pulse = D1PulseDto(
@@ -1488,7 +1559,8 @@ class LocalIkappRepository(
                     latestDoodle = metaDoodle,
                     latestPhoto = newestPhoto,
                     latestVoice = newestVoice,
-                    latestCustomQuestion = newestCustomQ
+                    latestCustomQuestion = newestCustomQ,
+                    activeTouch = activeTouch
                 )
             )
         }
@@ -1524,7 +1596,8 @@ class LocalIkappRepository(
                 todayNudgeCount = dto.todayNudgeCount,
                 dailyPhotos = if (couple != null) photos else emptyList(),
                 voiceNotes = if (couple != null) voiceNotes else emptyList(),
-                incomingNudgeEvent = incomingAlert
+                incomingNudgeEvent = incomingAlert,
+                partnerTouchHolding = couple != null && dto.partnerTouchHolding
             )
         }
     }

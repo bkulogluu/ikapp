@@ -37,6 +37,7 @@ object HapticAndNotificationHelper {
     const val SECTION_PHOTO = "PHOTO"
     const val SECTION_VOICE = "VOICE"
     const val SECTION_QUESTION = "QUESTION"
+    const val SECTION_TOUCH = "TOUCH"
 
     fun loadSavedHapticStrength(context: Context): HapticStrength {
         val raw = context.getSharedPreferences(PREFS_STATE, Context.MODE_PRIVATE)
@@ -63,13 +64,7 @@ object HapticAndNotificationHelper {
             (115f * s).roundToLong()
         )
         runCatching {
-            val vibrator: Vibrator? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                val vm = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
-                vm?.defaultVibrator
-            } else {
-                @Suppress("DEPRECATION")
-                context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
-            }
+            val vibrator = resolveVibrator(context)
             if (vibrator == null || !vibrator.hasVibrator()) return
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 if (vibrator.hasAmplitudeControl()) {
@@ -91,6 +86,62 @@ object HapticAndNotificationHelper {
                 @Suppress("DEPRECATION")
                 vibrator.vibrate(pattern, -1)
             }
+        }
+    }
+
+    /**
+     * İlk basışta yumuşak dokunsal onay (henüz eş bağlanmamışken).
+     */
+    fun triggerSoftTouchFeedback(context: Context) {
+        runCatching {
+            val vibrator = resolveVibrator(context) ?: return
+            if (!vibrator.hasVibrator()) return
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val amp = if (vibrator.hasAmplitudeControl()) 110 else VibrationEffect.DEFAULT_AMPLITUDE
+                vibrator.vibrate(VibrationEffect.createOneShot(45L, amp))
+            } else {
+                @Suppress("DEPRECATION")
+                vibrator.vibrate(45L)
+            }
+        }
+    }
+
+    /**
+     * İki taraf da aynı anda basılı tutarken sürekli, maksimum şiddette (255)
+     * eş zamanlı titreşim dalgası başlatır. Parmak kalkınca `stopContinuousVibration` ile durdurulur.
+     */
+    fun startSyncedStrongVibration(context: Context) {
+        val pattern = longArrayOf(0L, 420L, 55L, 420L, 55L)
+        runCatching {
+            val vibrator = resolveVibrator(context) ?: return
+            if (!vibrator.hasVibrator()) return
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                if (vibrator.hasAmplitudeControl()) {
+                    val amps = intArrayOf(0, 255, 0, 255, 0)
+                    vibrator.vibrate(VibrationEffect.createWaveform(pattern, amps, 0))
+                } else {
+                    vibrator.vibrate(VibrationEffect.createWaveform(pattern, 0))
+                }
+            } else {
+                @Suppress("DEPRECATION")
+                vibrator.vibrate(pattern, 0)
+            }
+        }
+    }
+
+    fun stopContinuousVibration(context: Context) {
+        runCatching {
+            resolveVibrator(context)?.cancel()
+        }
+    }
+
+    private fun resolveVibrator(context: Context): Vibrator? {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val vm = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
+            vm?.defaultVibrator
+        } else {
+            @Suppress("DEPRECATION")
+            context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
         }
     }
 

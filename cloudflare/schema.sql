@@ -163,3 +163,17 @@ CREATE TABLE IF NOT EXISTS custom_question_answers (
 );
 
 CREATE INDEX IF NOT EXISTS idx_custom_answers_couple ON custom_question_answers(couple_id, question_id);
+
+-- Eş zamanlı basılı tutma (Birlikte Dokun) anlık durum tablosu
+CREATE TABLE IF NOT EXISTS touch_presence (
+    couple_id TEXT NOT NULL,
+    device_token TEXT NOT NULL,
+    display_name TEXT NOT NULL,
+    is_holding INTEGER NOT NULL DEFAULT 0 CHECK (is_holding IN (0, 1)),
+    hold_started_at INTEGER NOT NULL DEFAULT 0,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (couple_id, device_token),
+    FOREIGN KEY (couple_id) REFERENCES couples(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_touch_presence_couple ON touch_presence(couple_id, updated_at DESC);

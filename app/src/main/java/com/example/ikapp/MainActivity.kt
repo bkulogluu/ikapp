@@ -151,6 +151,7 @@ private fun IkappRoot(
     val scope = rememberCoroutineScope()
     var activeTab by remember { mutableStateOf(MainTab.HOME) }
     var momentsSubTab by remember { mutableStateOf(MomentsSubTab.DOODLE) }
+    var openTouchPadRequest by remember { mutableStateOf(false) }
     var showPinSetup by remember { mutableStateOf(false) }
 
     val notifPermLauncher = rememberLauncherForActivityResult(
@@ -190,6 +191,10 @@ private fun IkappRoot(
             }
             HapticAndNotificationHelper.SECTION_QUESTION -> {
                 activeTab = MainTab.QUESTION
+            }
+            HapticAndNotificationHelper.SECTION_TOUCH -> {
+                activeTab = MainTab.HOME
+                openTouchPadRequest = true
             }
             HapticAndNotificationHelper.SECTION_HOME -> {
                 activeTab = MainTab.HOME
@@ -297,6 +302,11 @@ private fun IkappRoot(
                                 lastSentNudgeAtMillis = state.lastSentNudgeAtMillis,
                                 nudgeCooldownSeconds = state.nudgeCooldownSeconds,
                                 incomingNudgeEvent = state.incomingNudgeEvent,
+                                partnerTouchHolding = state.partnerTouchHolding,
+                                openTouchPadInitially = openTouchPadRequest,
+                                onConsumeOpenTouchPad = { openTouchPadRequest = false },
+                                onSyncTouch = repository::syncTouchPresence,
+                                onPollTouch = repository::pollTouchPresence,
                                 onSendNudge = repository::sendNudge,
                                 onSimulatePartnerNudge = repository::simulatePartnerNudge,
                                 onDismissIncomingNudge = repository::dismissIncomingNudge,

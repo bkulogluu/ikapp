@@ -5,6 +5,7 @@ import com.example.ikapp.core.data.D1JsonParser
 import com.example.ikapp.core.data.DailyAnswerLockPolicy
 import com.example.ikapp.core.data.NudgeCooldownPolicy
 import com.example.ikapp.core.data.PartnerNotificationPolicy
+import com.example.ikapp.core.data.TouchSyncPolicy
 import com.example.ikapp.core.data.VoiceNoteLockPolicy
 import com.example.ikapp.core.model.HapticStrength
 import com.example.ikapp.core.security.PinCrypto
@@ -305,5 +306,18 @@ class IkappUnitTest {
         // 5) Adaptif yoklama aralıkları
         assertEquals(4_000L, PartnerNotificationPolicy.pollIntervalMillis(true))
         assertEquals(8_000L, PartnerNotificationPolicy.pollIntervalMillis(false))
+    }
+
+    @Test
+    fun touchSyncPolicy_enforcesLeaseAndDualHoldSync() {
+        val now = 1_700_000_010_000L
+        assertTrue(TouchSyncPolicy.isPartnerActivelyHolding(true, now - 2_000L, now))
+        assertTrue(TouchSyncPolicy.isPartnerActivelyHolding(true, now - 4_500L, now))
+        assertFalse(TouchSyncPolicy.isPartnerActivelyHolding(true, now - 4_501L, now))
+        assertFalse(TouchSyncPolicy.isPartnerActivelyHolding(false, now - 100L, now))
+
+        assertTrue(TouchSyncPolicy.isBothHoldingSynced(true, true, now - 1_000L, now))
+        assertFalse(TouchSyncPolicy.isBothHoldingSynced(false, true, now - 1_000L, now))
+        assertFalse(TouchSyncPolicy.isBothHoldingSynced(true, true, now - 5_000L, now))
     }
 }

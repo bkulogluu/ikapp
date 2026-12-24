@@ -99,3 +99,32 @@ object PartnerNotificationPolicy {
         return if (isScreenInteractive) 4_000L else 8_000L
     }
 }
+
+/**
+ * Eş zamanlı basılı tutma (Birlikte Dokun) kira süresi ve eşleşme politikası.
+ */
+object TouchSyncPolicy {
+    const val HOLD_LEASE_MS = 4_500L
+    const val ACTIVE_HOLD_HEARTBEAT_MS = 450L
+    const val IDLE_POLL_MS = 700L
+
+    fun isPartnerActivelyHolding(
+        isHolding: Boolean,
+        updatedAtMillis: Long,
+        nowMillis: Long,
+        leaseMs: Long = HOLD_LEASE_MS
+    ): Boolean {
+        if (!isHolding || updatedAtMillis <= 0L) return false
+        return (nowMillis - updatedAtMillis) <= leaseMs
+    }
+
+    fun isBothHoldingSynced(
+        myHolding: Boolean,
+        partnerIsHolding: Boolean,
+        partnerUpdatedAtMillis: Long,
+        nowMillis: Long,
+        leaseMs: Long = HOLD_LEASE_MS
+    ): Boolean {
+        return myHolding && isPartnerActivelyHolding(partnerIsHolding, partnerUpdatedAtMillis, nowMillis, leaseMs)
+    }
+}

@@ -71,6 +71,7 @@ import com.example.ikapp.core.model.CoupleInfo
 import com.example.ikapp.core.model.DailyQuestionState
 import com.example.ikapp.core.model.DoodleItem
 import com.example.ikapp.core.model.NudgeItem
+import com.example.ikapp.core.model.TouchSyncState
 import com.example.ikapp.core.model.UserProfile
 import com.example.ikapp.core.util.HapticAndNotificationHelper
 import com.example.ikapp.core.util.IkappFormatters
@@ -100,6 +101,11 @@ fun HomeScreen(
     lastSentNudgeAtMillis: Long,
     nudgeCooldownSeconds: Int,
     incomingNudgeEvent: NudgeItem?,
+    partnerTouchHolding: Boolean,
+    openTouchPadInitially: Boolean,
+    onConsumeOpenTouchPad: () -> Unit,
+    onSyncTouch: suspend (isHolding: Boolean) -> RepoResult<TouchSyncState>,
+    onPollTouch: suspend () -> RepoResult<TouchSyncState>,
     onSendNudge: suspend (message: String, emoji: String) -> RepoResult<Unit>,
     onSimulatePartnerNudge: () -> Unit,
     onDismissIncomingNudge: () -> Unit,
@@ -116,7 +122,15 @@ fun HomeScreen(
     var sendingCustomNudge by remember { mutableStateOf(false) }
     var nudgeStatus by remember { mutableStateOf<String?>(null) }
     var nudgeIsError by remember { mutableStateOf(false) }
+    var showTouchPad by remember { mutableStateOf(false) }
     var hideBgBanner by remember { mutableStateOf(false) }
+
+    LaunchedEffect(openTouchPadInitially) {
+        if (openTouchPadInitially) {
+            showTouchPad = true
+            onConsumeOpenTouchPad()
+        }
+    }
     var notifGranted by remember {
         mutableStateOf(HapticAndNotificationHelper.hasNotificationPermission(context))
     }
@@ -597,6 +611,70 @@ fun HomeScreen(
             }
         }
 
+        // Eş Zamanlı Basılı Tutma ("Birlikte Dokun") Kartı
+        GlassCard(
+            cornerRadius = 28.dp,
+            onClick = { showTouchPad = true },
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(56.dp)
+                        .scale(if (partnerTouchHolding) heartScale else 1f)
+                        .clip(CircleShape)
+                        .background(
+                            if (partnerTouchHolding) {
+                                Brush.linearGradient(listOf(Color(0xFFFF4D6D), Color(0xFFEF7479)))
+                            } else {
+                                Brush.linearGradient(listOf(PrimaryCoralSoft, Color(0xFFFCE2EB)))
+                            }
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = IkappIcons.Fingerprint,
+                        contentDescription = "Birlikte Dokun",
+                        tint = if (partnerTouchHolding) Color.White else PrimaryCoral,
+                        modifier = Modifier.size(28.dp)
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(text = "Birlikte Dokun", style = MaterialTheme.typography.titleLarge)
+                        CategoryChipBadge(
+                            label = if (partnerTouchHolding) "Şimdi Aktif 💓" else "Eş Zamanlı",
+                            backgroundColor = if (partnerTouchHolding) PrimaryCoral else PrimaryCoralSoft,
+                            contentColor = if (partnerTouchHolding) Color.White else PrimaryCoral
+                        )
+                    }
+                    Text(
+                        text = if (partnerTouchHolding) {
+                            "${couple.partnerName} şu an basılı tutuyor — hemen dokun!"
+                        } else {
+                            "Aynı anda basılı tutun, telefonlarınız şiddetle birlikte titresin."
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Icon(
+                    imageVector = IkappIcons.ChevronRight,
+                    contentDescription = null,
+                    tint = PrimaryCoral,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+
         // Birincil Akıllı Geri Sayım Kartı
         GlassCard(
             cornerRadius = 28.dp,
@@ -743,6 +821,18 @@ fun HomeScreen(
                 modifier = Modifier.weight(1f)
             )
         }
+    }
+
+    if (showTouchPad) {
+        TouchTogetherDialog(
+            myName = user.displayName,
+            partnerName = couple.partnerName,
+            isRemoteMode = isRemoteMode,
+            initialPartnerHolding = partnerTouchHolding,
+            onSyncTouch = onSyncTouch,
+            onPollTouch = onPollTouch,
+            onDismiss = { showTouchPad = false }
+        )
     }
 }
 

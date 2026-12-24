@@ -122,7 +122,9 @@ data class D1CoupleStateDto(
     val photosLatestAt: Long = 0L,
     val favoritePhotoIds: Set<String> = emptySet(),
     val voiceNotes: List<D1VoiceNoteMetaDto> = emptyList(),
-    val customQuestions: List<D1CustomQuestionDto> = emptyList()
+    val customQuestions: List<D1CustomQuestionDto> = emptyList(),
+    val partnerTouchHolding: Boolean = false,
+    val partnerTouchStartedAt: Long = 0L
 )
 
 data class D1PulsePhotoDto(
@@ -150,13 +152,30 @@ data class D1PulseCustomQuestionDto(
     val createdAt: Long
 )
 
+data class D1PulseTouchDto(
+    val senderName: String,
+    val holdStartedAt: Long,
+    val updatedAt: Long,
+    val isMine: Boolean = false
+)
+
 data class D1PulseDto(
     val serverTime: Long,
     val latestNudge: D1NudgeDto?,
     val latestDoodle: D1DoodleMetaDto?,
     val latestPhoto: D1PulsePhotoDto?,
     val latestVoice: D1PulseVoiceDto?,
-    val latestCustomQuestion: D1PulseCustomQuestionDto?
+    val latestCustomQuestion: D1PulseCustomQuestionDto?,
+    val activeTouch: D1PulseTouchDto? = null
+)
+
+data class D1TouchStateDto(
+    val myHolding: Boolean,
+    val partnerHolding: Boolean,
+    val bothHolding: Boolean,
+    val partnerName: String?,
+    val partnerHoldStartedAt: Long,
+    val serverTime: Long
 )
 
 /**
@@ -600,6 +619,7 @@ class CloudflareD1Client {
                 val photoObj = if (o.isNull("latestPhoto")) null else o.optJSONObject("latestPhoto")
                 val voiceObj = if (o.isNull("latestVoice")) null else o.optJSONObject("latestVoice")
                 val customQObj = if (o.isNull("latestCustomQuestion")) null else o.optJSONObject("latestCustomQuestion")
+                val touchObj = if (o.isNull("activeTouch")) null else o.optJSONObject("activeTouch")
 
                 RepoResult.Success(
                     D1PulseDto(
@@ -641,6 +661,14 @@ class CloudflareD1Client {
                                 questionText = it.optString("questionText", ""),
                                 createdAt = it.optLong("createdAt", 0L)
                             )
+                        },
+                        activeTouch = touchObj?.let {
+                            D1PulseTouchDto(
+                                senderName = it.optString("senderName", "Eşin"),
+                                holdStartedAt = it.optLong("holdStartedAt", 0L),
+                                updatedAt = it.optLong("updatedAt", 0L),
+                                isMine = it.optBoolean("isMine", false)
+                            )
                         }
                     )
                 )
@@ -648,18 +676,54 @@ class CloudflareD1Client {
         }
     }
 
+    suspend fun updateTouchPresence(
+        baseUrl: String,
+        token: String,
+        isHolding: Boolean
+    ): RepoResult<D1TouchStateDto> = withContext(Dispatchers.IO) {
+        val body = JSONObject().apply { put("isHolding", isHolding) }
+        when (val res = request("POST", "$baseUrl/touch", token = token, body = body, timeoutMs = 5_000)) {
+            is RepoResult.Error -> res
+            is RepoResult.Success -> parseTouchResponse(res.data)
+        }
+    }
+
+    suspend fun fetchTouchPresence(
+        baseUrl: String,
+        token: String
+    ): RepoResult<D1TouchStateDto> = withContext(Dispatchers.IO) {
+        when (val res = request("GET", "$baseUrl/touch", token = token, body = null, timeoutMs = 5_000)) {
+            is RepoResult.Error -> res
+            is RepoResult.Success -> parseTouchResponse(res.data)
+        }
+    }
+
+    private fun parseTouchResponse(o: JSONObject): RepoResult<D1TouchStateDto> = runCatching {
+        RepoResult.Success(
+            D1TouchStateDto(
+                myHolding = o.optBoolean("myHolding", false),
+                partnerHolding = o.optBoolean("partnerHolding", false),
+                bothHolding = o.optBoolean("bothHolding", false),
+                partnerName = if (o.isNull("partnerName")) null else o.optString("partnerName").takeIf { it.isNotBlank() },
+                partnerHoldStartedAt = o.optLong("partnerHoldStartedAt", 0L),
+                serverTime = o.optLong("serverTime", System.currentTimeMillis())
+            )
+        )
+    }.getOrElse { RepoResult.Error("Dokunma durumu alınamadı.") }
+
     private fun request(
         method: String,
         fullUrl: String,
         token: String?,
-        body: JSONObject?
+        body: JSONObject?,
+        timeoutMs: Int = 15_000
     ): RepoResult<JSONObject> {
         var conn: HttpURLConnection? = null
         return try {
             conn = (URL(fullUrl).openConnection() as HttpURLConnection).apply {
                 requestMethod = method
-                connectTimeout = 15_000
-                readTimeout = 15_000
+                connectTimeout = timeoutMs
+                readTimeout = timeoutMs
                 setRequestProperty("Accept", "application/json")
                 if (!token.isNullOrBlank()) {
                     setRequestProperty("Authorization", "Bearer $token")
@@ -743,7 +807,9 @@ object D1JsonParser {
                 for (i in 0 until customQuestionsArr.length()) {
                     add(parseCustomQuestion(customQuestionsArr.getJSONObject(i)))
                 }
-            }
+            },
+            partnerTouchHolding = obj.optBoolean("partnerTouchHolding", false),
+            partnerTouchStartedAt = obj.optLong("partnerTouchStartedAt", 0L)
         )
     }
 
