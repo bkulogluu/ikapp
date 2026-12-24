@@ -16,6 +16,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -63,6 +64,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -95,7 +97,8 @@ private val PartnerCursorLight = Color(0xFF8A70FF)
 private val MatchedCrimson = Color(0xFFFF2E63)
 
 /**
- * Ana ekrana gömülü 1:1 kare dokunma alanı + tam ekran büyütme butonu.
+ * Ana ekrana gömülü minimal 1:1 kare dokunma kartı.
+ * İstenildiğinde "Büyüt" ile büyük tam ekran deneyimine geçer.
  */
 @Composable
 fun TouchTogetherHomeCard(
@@ -110,7 +113,8 @@ fun TouchTogetherHomeCard(
     modifier: Modifier = Modifier
 ) {
     GlassCard(
-        cornerRadius = 28.dp,
+        cornerRadius = 26.dp,
+        contentPadding = PaddingValues(14.dp),
         modifier = modifier.fillMaxWidth()
     ) {
         TouchTogetherPanel(
@@ -128,7 +132,7 @@ fun TouchTogetherHomeCard(
 }
 
 /**
- * İstenildiğinde büyütülen tam ekran kare dokunma alanı.
+ * İstenildiğinde büyütülen geniş tam ekran kare dokunma alanı.
  */
 @Composable
 fun TouchTogetherDialog(
@@ -202,7 +206,6 @@ private fun TouchTogetherPanel(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val density = LocalDensity.current
 
     var myHolding by remember { mutableStateOf(false) }
     var myX by remember { mutableFloatStateOf(0.32f) }
@@ -248,7 +251,6 @@ private fun TouchTogetherPanel(
         label = "partnerY"
     )
 
-    // İki algı dairesinin çakışması: yerel koordinat + eşin güncel koordinatı ile 0ms tepki
     val isMatched = isActive && TouchSyncPolicy.areCursorsTouching(
         myHolding = myHolding,
         myX = myX,
@@ -263,14 +265,12 @@ private fun TouchTogetherPanel(
     val latestMyY by rememberUpdatedState(myY)
     val latestIsMatched by rememberUpdatedState(isMatched)
 
-    // Tam ekran açıldığında alttaki gömülü kartın parmak durumunu temizle
     LaunchedEffect(isActive) {
         if (!isActive && myHolding) {
             myHolding = false
         }
     }
 
-    // Parmak dokunur dokunmaz veya kalkar kalkmaz sunucuya anında gönder
     LaunchedEffect(isActive, myHolding) {
         if (!isActive) return@LaunchedEffect
         if (myHolding) {
@@ -298,7 +298,6 @@ private fun TouchTogetherPanel(
         }
     }
 
-    // Sürekli canlı koordinat akışı + eş yoklaması
     LaunchedEffect(isActive, isRemoteMode) {
         if (!isActive || !isRemoteMode) return@LaunchedEffect
         var failCount = 0
@@ -343,7 +342,7 @@ private fun TouchTogetherPanel(
                         failCount++
                         if (failCount >= 3) {
                             partnerHolding = false
-                            networkError = "Bağlantı zayıf, yeniden deneniyor..."
+                            networkError = "Bağlantı zayıf..."
                         }
                     }
                 }
@@ -352,7 +351,6 @@ private fun TouchTogetherPanel(
         }
     }
 
-    // İmleçlerin algı daireleri temas ettiği an şiddetli titreşimi başlat, ayrılınca ANINDA durdur!
     LaunchedEffect(isActive, isMatched) {
         if (!isActive) return@LaunchedEffect
         if (isMatched) {
@@ -368,7 +366,6 @@ private fun TouchTogetherPanel(
         }
     }
 
-    // Kapanırken veya devre dışı kalırken titreşimi kesinlikle durdur ve bırakıldığını bildir
     DisposableEffect(isActive) {
         onDispose {
             if (isActive) {
@@ -413,7 +410,132 @@ private fun TouchTogetherPanel(
         label = "padBorder"
     )
 
-    val badgeLabel = when {
+    if (!isFullscreen) {
+        // ---- MİNİMAL ANA EKRAN KARTI ----
+        Row(
+            modifier = modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            TouchSquareBoard(
+                partnerName = partnerName,
+                isActive = isActive,
+                isCompact = true,
+                myHolding = myHolding,
+                myX = myX,
+                myY = myY,
+                partnerHolding = effectivePartnerHolding,
+                partnerX = smoothPartnerX,
+                partnerY = smoothPartnerY,
+                isMatched = isMatched,
+                waveProgress = waveProgress,
+                matchPulseScale = matchPulseScale,
+                borderColor = padBorderColor,
+                onMyTouchChange = { holding, x, y ->
+                    myHolding = holding
+                    myX = x
+                    myY = y
+                },
+                modifier = Modifier.size(138.dp)
+            )
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "Birlikte Dokun",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Surface(
+                        onClick = onToggleFullscreen,
+                        shape = CircleShape,
+                        color = PrimaryCoralSoft,
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = IkappIcons.Expand,
+                                contentDescription = "Büyüt",
+                                tint = PrimaryCoral,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                }
+
+                val compactStatus = when {
+                    isMatched -> "🔥 %02d:%02d".format(matchedSeconds / 60, matchedSeconds % 60)
+                    effectivePartnerHolding -> "✨ $partnerName alanda"
+                    myHolding -> "Bekleniyor..."
+                    else -> "Hazır"
+                }
+                CategoryChipBadge(
+                    label = compactStatus,
+                    backgroundColor = when {
+                        isMatched -> MatchedCrimson
+                        effectivePartnerHolding -> Color(0xFFE7ECFF)
+                        else -> PrimaryCoralSoft
+                    },
+                    contentColor = when {
+                        isMatched -> Color.White
+                        effectivePartnerHolding -> PartnerCursorPrimary
+                        else -> PrimaryCoral
+                    }
+                )
+
+                Text(
+                    text = when {
+                        isMatched -> "Daireler birleşti! Titreşim aktif."
+                        effectivePartnerHolding -> "Onun mavi dairesine dokun."
+                        myHolding -> "$partnerName aynı yere dokununca titrer."
+                        else -> "İki daire aynı yere gelince titrer."
+                    },
+                    style = MaterialTheme.typography.bodySmall.copy(color = InkSecondary),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    MinimalColorDot(color = MyCursorPrimary, label = "Sen")
+                    MinimalColorDot(color = PartnerCursorPrimary, label = partnerName.take(8))
+                }
+
+                if (!isRemoteMode) {
+                    Surface(
+                        onClick = { demoPartnerHolding = !demoPartnerHolding },
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (demoPartnerHolding) AccentMint else Color.White.copy(alpha = 0.85f)
+                    ) {
+                        Text(
+                            text = if (demoPartnerHolding) "Demo açık ✓" else "Demo imleci aç",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                color = if (demoPartnerHolding) SuccessGreen else PartnerCursorPrimary,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.sp
+                            ),
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+            }
+        }
+        return
+    }
+
+    // ---- TAM EKRAN BÜYÜK DENEYİM ----
+    val fullBadgeLabel = when {
         isMatched -> "🔥 BULUŞTUNUZ • %02d:%02d".format(matchedSeconds / 60, matchedSeconds % 60)
         myHolding && effectivePartnerHolding -> "Yaklaş! Algı dairelerini birleştir"
         effectivePartnerHolding -> "✨ $partnerName alanda!"
@@ -423,69 +545,49 @@ private fun TouchTogetherPanel(
 
     Column(
         modifier = modifier.fillMaxWidth(),
-        verticalArrangement = if (isFullscreen) Arrangement.SpaceBetween else Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.SpaceBetween,
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        // Başlık + Büyüt / Küçült butonu
+        // Üst başlık + Küçült butonu
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = "Birlikte Dokun",
-                        style = if (isFullscreen) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.titleLarge
-                    )
-                    if (!isFullscreen) {
-                        CategoryChipBadge(
-                            label = badgeLabel,
-                            backgroundColor = when {
-                                isMatched -> MatchedCrimson
-                                effectivePartnerHolding -> Color(0xFFE7ECFF)
-                                else -> PrimaryCoralSoft
-                            },
-                            contentColor = when {
-                                isMatched -> Color.White
-                                effectivePartnerHolding -> PartnerCursorPrimary
-                                else -> PrimaryCoral
-                            }
-                        )
-                    }
-                }
-                if (isFullscreen) {
-                    Text(
-                        text = "$myName ↔ $partnerName",
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                }
+                Text(
+                    text = "Birlikte Dokun",
+                    style = MaterialTheme.typography.headlineMedium
+                )
+                Text(
+                    text = "$myName ↔ $partnerName",
+                    style = MaterialTheme.typography.bodyMedium
+                )
             }
-
             Surface(
                 onClick = onToggleFullscreen,
                 shape = CircleShape,
-                color = if (isFullscreen) Color.White.copy(alpha = 0.92f) else PrimaryCoralSoft,
-                modifier = Modifier.size(if (isFullscreen) 42.dp else 36.dp)
+                color = Color.White.copy(alpha = 0.92f),
+                modifier = Modifier.size(42.dp)
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
-                        imageVector = if (isFullscreen) IkappIcons.Minimize else IkappIcons.Expand,
-                        contentDescription = if (isFullscreen) "Küçült" else "Tam ekran büyüt",
-                        tint = if (isFullscreen) InkPrimary else PrimaryCoral,
-                        modifier = Modifier.size(if (isFullscreen) 20.dp else 18.dp)
+                        imageVector = IkappIcons.Minimize,
+                        contentDescription = "Küçült",
+                        tint = InkPrimary,
+                        modifier = Modifier.size(20.dp)
                     )
                 }
             }
         }
 
-        if (isFullscreen) {
-            Spacer(Modifier.height(6.dp))
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
             CategoryChipBadge(
-                label = badgeLabel,
+                label = fullBadgeLabel,
                 backgroundColor = when {
                     isMatched -> MatchedCrimson
                     effectivePartnerHolding -> Color(0xFFE7ECFF)
@@ -497,299 +599,33 @@ private fun TouchTogetherPanel(
                     else -> PrimaryCoral
                 }
             )
-            Spacer(Modifier.height(10.dp))
+
+            TouchSquareBoard(
+                partnerName = partnerName,
+                isActive = isActive,
+                isCompact = false,
+                myHolding = myHolding,
+                myX = myX,
+                myY = myY,
+                partnerHolding = effectivePartnerHolding,
+                partnerX = smoothPartnerX,
+                partnerY = smoothPartnerY,
+                isMatched = isMatched,
+                waveProgress = waveProgress,
+                matchPulseScale = matchPulseScale,
+                borderColor = padBorderColor,
+                onMyTouchChange = { holding, x, y ->
+                    myHolding = holding
+                    myX = x
+                    myY = y
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 520.dp)
+                    .aspectRatio(1f)
+            )
         }
 
-        // 1:1 KARE İNTERAKTİF PARMAK İZİ ALANI
-        var boardSizePx by remember { mutableIntStateOf(0) }
-        val cursorBadgeDp = if (isFullscreen) 50.dp else 42.dp
-        val cursorWrapWidthDp = 104.dp
-        val cursorWrapHalfPx = with(density) { (cursorWrapWidthDp / 2).toPx() }
-        val cursorBadgeHalfPx = with(density) { (cursorBadgeDp / 2).toPx() }
-        val dashEffect = remember { PathEffect.dashPathEffect(floatArrayOf(12f, 8f), 0f) }
-
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .widthIn(max = if (isFullscreen) 520.dp else 400.dp)
-                .aspectRatio(1f)
-                .clip(RoundedCornerShape(if (isFullscreen) 30.dp else 22.dp))
-                .background(
-                    if (isMatched) {
-                        Brush.radialGradient(
-                            colors = listOf(Color(0xFFFFE0EA), Color(0xFFFFF4F7), Color(0xFFF7E9F7))
-                        )
-                    } else {
-                        Brush.linearGradient(
-                            colors = listOf(Color(0xFFFFFAFC), Color(0xFFFDF0F6), Color(0xFFF3EEFD))
-                        )
-                    }
-                )
-                .border(
-                    width = if (isMatched) 2.5.dp else 1.5.dp,
-                    color = padBorderColor,
-                    shape = RoundedCornerShape(if (isFullscreen) 30.dp else 22.dp)
-                )
-                .onSizeChanged { sz ->
-                    boardSizePx = minOf(sz.width, sz.height)
-                }
-                .pointerInput(isActive) {
-                    if (!isActive) return@pointerInput
-                    awaitEachGesture {
-                        val down = awaitFirstDown(requireUnconsumed = false)
-                        val side = minOf(size.width, size.height).coerceAtLeast(1).toFloat()
-                        myX = (down.position.x / side).coerceIn(0f, 1f)
-                        myY = (down.position.y / side).coerceIn(0f, 1f)
-                        down.consume()
-                        myHolding = true
-                        try {
-                            while (true) {
-                                val event = awaitPointerEvent()
-                                val change = event.changes.firstOrNull { it.id == down.id }
-                                    ?: event.changes.firstOrNull { it.pressed }
-                                if (change == null || !change.pressed) {
-                                    break
-                                }
-                                myX = (change.position.x / side).coerceIn(0f, 1f)
-                                myY = (change.position.y / side).coerceIn(0f, 1f)
-                                change.consume()
-                            }
-                        } finally {
-                            myHolding = false
-                        }
-                    }
-                }
-        ) {
-            // Izgara + Algı Daireleri + Eşleşme Dalgaları Canvas katmanı
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val side = size.minDimension
-                val sensorRadiusPx = side * TouchSyncPolicy.CURSOR_SENSOR_RADIUS
-
-                // İnce kare kılavuz çizgileri (koordinat hissiyatı için)
-                val gridColor = Color(0x16B48BA3)
-                val divisions = 4
-                for (i in 1 until divisions) {
-                    val pos = side * i / divisions
-                    drawLine(
-                        color = gridColor,
-                        start = Offset(pos, 0f),
-                        end = Offset(pos, side),
-                        strokeWidth = 1.2f
-                    )
-                    drawLine(
-                        color = gridColor,
-                        start = Offset(0f, pos),
-                        end = Offset(side, pos),
-                        strokeWidth = 1.2f
-                    )
-                }
-
-                // Merkez hedef noktası
-                drawCircle(
-                    color = Color(0x1EE09FB8),
-                    radius = 5f,
-                    center = Offset(side / 2f, side / 2f)
-                )
-
-                val myCenter = Offset(myX * side, myY * side)
-                val partnerCenter = Offset(smoothPartnerX * side, smoothPartnerY * side)
-
-                // İkisi de basılı ama henüz algı dairesi çakışmadıysa rehber kesikli çizgi
-                if (myHolding && effectivePartnerHolding && !isMatched) {
-                    drawLine(
-                        color = Color(0x458E6BBF),
-                        start = myCenter,
-                        end = partnerCenter,
-                        strokeWidth = 3f,
-                        pathEffect = dashEffect
-                    )
-                }
-
-                // Partnerin algı dairesi (mavi-lavanta)
-                if (effectivePartnerHolding) {
-                    val ringColor = if (isMatched) MatchedCrimson else PartnerCursorPrimary
-                    val pulseR = sensorRadiusPx * (1f + waveProgress * 0.28f)
-                    drawCircle(
-                        color = ringColor.copy(alpha = (1f - waveProgress) * 0.25f),
-                        radius = pulseR,
-                        center = partnerCenter,
-                        style = Stroke(width = 3f)
-                    )
-                    drawCircle(
-                        color = ringColor.copy(alpha = if (isMatched) 0.24f else 0.16f),
-                        radius = sensorRadiusPx,
-                        center = partnerCenter
-                    )
-                    drawCircle(
-                        color = ringColor.copy(alpha = if (isMatched) 0.92f else 0.72f),
-                        radius = sensorRadiusPx,
-                        center = partnerCenter,
-                        style = Stroke(
-                            width = if (isMatched) 4.5f else 3f,
-                            pathEffect = if (isMatched) null else dashEffect
-                        )
-                    )
-                }
-
-                // Kendi algı dairem (mercan-pembe)
-                if (myHolding) {
-                    val ringColor = if (isMatched) MatchedCrimson else MyCursorPrimary
-                    val pulseR = sensorRadiusPx * (1f + waveProgress * 0.26f)
-                    drawCircle(
-                        color = ringColor.copy(alpha = (1f - waveProgress) * 0.25f),
-                        radius = pulseR,
-                        center = myCenter,
-                        style = Stroke(width = 3f)
-                    )
-                    drawCircle(
-                        color = ringColor.copy(alpha = if (isMatched) 0.24f else 0.16f),
-                        radius = sensorRadiusPx,
-                        center = myCenter
-                    )
-                    drawCircle(
-                        color = ringColor.copy(alpha = if (isMatched) 0.95f else 0.78f),
-                        radius = sensorRadiusPx,
-                        center = myCenter,
-                        style = Stroke(width = if (isMatched) 4.5f else 3f)
-                    )
-                }
-
-                // İki algı dairesi çakıştığında orta noktadan yayılan şiddetli eşleşme şok dalgaları!
-                if (isMatched) {
-                    val mid = Offset(
-                        (myCenter.x + partnerCenter.x) / 2f,
-                        (myCenter.y + partnerCenter.y) / 2f
-                    )
-                    drawLine(
-                        color = MatchedCrimson.copy(alpha = 0.75f),
-                        start = myCenter,
-                        end = partnerCenter,
-                        strokeWidth = 6f
-                    )
-                    for (i in 0 until 3) {
-                        val p = (waveProgress + i / 3f) % 1f
-                        val r = sensorRadiusPx * (0.75f + p * 1.95f)
-                        drawCircle(
-                            color = MatchedCrimson.copy(alpha = (1f - p) * 0.65f),
-                            radius = r,
-                            center = mid,
-                            style = Stroke(width = 7f * (1f - p * 0.5f))
-                        )
-                    }
-                }
-            }
-
-            // İki taraf da basılı değilken ortada yol gösterici önizleme
-            if (!myHolding && !effectivePartnerHolding) {
-                Column(
-                    modifier = Modifier
-                        .align(Alignment.Center)
-                        .padding(horizontal = 24.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(14.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        FingerprintPreviewDot(
-                            bgBrush = Brush.linearGradient(listOf(MyCursorLight, MyCursorPrimary)),
-                            rotationDeg = 8f
-                        )
-                        Icon(
-                            imageVector = IkappIcons.Heart,
-                            contentDescription = null,
-                            tint = PrimaryCoral.copy(alpha = 0.55f),
-                            modifier = Modifier.size(18.dp)
-                        )
-                        FingerprintPreviewDot(
-                            bgBrush = Brush.linearGradient(listOf(PartnerCursorLight, PartnerCursorPrimary)),
-                            rotationDeg = -8f
-                        )
-                    }
-                    Text(
-                        text = "Parmağını kare alanda basılı tut ve kaydır",
-                        style = MaterialTheme.typography.labelLarge.copy(
-                            color = InkPrimary,
-                            fontWeight = FontWeight.Bold
-                        ),
-                        textAlign = TextAlign.Center
-                    )
-                    Text(
-                        text = "$partnerName ile parmak izi algı daireleriniz aynı yere gelince telefonlarınız birlikte titrer.",
-                        style = MaterialTheme.typography.labelSmall.copy(color = InkSecondary),
-                        textAlign = TextAlign.Center
-                    )
-                }
-            }
-
-            // Eşin Parmak İzi İmleci (Mavi-Lavanta, -8° eğimli)
-            if (effectivePartnerHolding && boardSizePx > 0) {
-                val px = (smoothPartnerX * boardSizePx - cursorWrapHalfPx).roundToInt()
-                val py = (smoothPartnerY * boardSizePx - cursorBadgeHalfPx).roundToInt()
-                FingerprintCursorBadge(
-                    label = partnerName.take(10),
-                    gradient = if (isMatched) {
-                        listOf(Color(0xFFFF5E7E), MatchedCrimson)
-                    } else {
-                        listOf(PartnerCursorLight, PartnerCursorPrimary)
-                    },
-                    labelBg = if (isMatched) MatchedCrimson else PartnerCursorPrimary,
-                    rotationDeg = -8f,
-                    scale = if (isMatched) matchPulseScale else 1f,
-                    badgeDp = cursorBadgeDp,
-                    modifier = Modifier
-                        .offset { IntOffset(px, py) }
-                        .width(cursorWrapWidthDp)
-                )
-            }
-
-            // Kendi Parmak İzi İmlecin (Mercan-Pembe, +8° eğimli)
-            if (myHolding && boardSizePx > 0) {
-                val mx = (myX * boardSizePx - cursorWrapHalfPx).roundToInt()
-                val my = (myY * boardSizePx - cursorBadgeHalfPx).roundToInt()
-                FingerprintCursorBadge(
-                    label = "Sen",
-                    gradient = if (isMatched) {
-                        listOf(Color(0xFFFF4D6D), MatchedCrimson)
-                    } else {
-                        listOf(MyCursorLight, MyCursorPrimary)
-                    },
-                    labelBg = if (isMatched) MatchedCrimson else MyCursorPrimary,
-                    rotationDeg = 8f,
-                    scale = if (isMatched) matchPulseScale else 1.04f,
-                    badgeDp = cursorBadgeDp,
-                    modifier = Modifier
-                        .offset { IntOffset(mx, my) }
-                        .width(cursorWrapWidthDp)
-                )
-            }
-
-            // İki algı dairesi birleştiğinde tam ortada atan kalp
-            if (isMatched && boardSizePx > 0) {
-                val heartHalfPx = with(density) { 14.dp.toPx() }
-                val midX = (((myX + smoothPartnerX) / 2f) * boardSizePx - heartHalfPx).roundToInt()
-                val midY = (((myY + smoothPartnerY) / 2f) * boardSizePx - heartHalfPx).roundToInt()
-                Box(
-                    modifier = Modifier
-                        .offset { IntOffset(midX, midY) }
-                        .size(28.dp)
-                        .scale(matchPulseScale)
-                        .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.94f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = IkappIcons.Heart,
-                        contentDescription = "Buluştunuz",
-                        tint = MatchedCrimson,
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
-            }
-        }
-
-        // Alt durum açıklaması + 2 farklı parmak izi göstergesi + Demo kontrolleri
         Column(
             modifier = Modifier.fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -809,19 +645,12 @@ private fun TouchTogetherPanel(
                 overflow = TextOverflow.Ellipsis
             )
 
-            // İki farklı parmak izi renk açıklaması
             Row(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                CursorLegendChip(
-                    color = MyCursorPrimary,
-                    label = "Sen"
-                )
-                CursorLegendChip(
-                    color = PartnerCursorPrimary,
-                    label = partnerName.take(12)
-                )
+                CursorLegendChip(color = MyCursorPrimary, label = "Sen")
+                CursorLegendChip(color = PartnerCursorPrimary, label = partnerName.take(12))
             }
 
             if (networkError != null) {
@@ -878,13 +707,346 @@ private fun TouchTogetherPanel(
 }
 
 @Composable
+private fun TouchSquareBoard(
+    partnerName: String,
+    isActive: Boolean,
+    isCompact: Boolean,
+    myHolding: Boolean,
+    myX: Float,
+    myY: Float,
+    partnerHolding: Boolean,
+    partnerX: Float,
+    partnerY: Float,
+    isMatched: Boolean,
+    waveProgress: Float,
+    matchPulseScale: Float,
+    borderColor: Color,
+    onMyTouchChange: (holding: Boolean, x: Float, y: Float) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val density = LocalDensity.current
+    var boardSizePx by remember { mutableIntStateOf(0) }
+    val cornerRadius = if (isCompact) 20.dp else 30.dp
+    val cursorBadgeDp = if (isCompact) 28.dp else 50.dp
+    val cursorWrapWidthDp = if (isCompact) cursorBadgeDp else 104.dp
+    val cursorWrapHalfPx = with(density) { (cursorWrapWidthDp / 2).toPx() }
+    val cursorBadgeHalfPx = with(density) { (cursorBadgeDp / 2).toPx() }
+    val dashEffect = remember { PathEffect.dashPathEffect(floatArrayOf(10f, 7f), 0f) }
+
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(cornerRadius))
+            .background(
+                if (isMatched) {
+                    Brush.radialGradient(
+                        colors = listOf(Color(0xFFFFE0EA), Color(0xFFFFF4F7), Color(0xFFF7E9F7))
+                    )
+                } else {
+                    Brush.linearGradient(
+                        colors = listOf(Color(0xFFFFFAFC), Color(0xFFFDF0F6), Color(0xFFF3EEFD))
+                    )
+                }
+            )
+            .border(
+                width = if (isMatched) 2.2.dp else 1.3.dp,
+                color = borderColor,
+                shape = RoundedCornerShape(cornerRadius)
+            )
+            .onSizeChanged { sz ->
+                boardSizePx = minOf(sz.width, sz.height)
+            }
+            .pointerInput(isActive) {
+                if (!isActive) return@pointerInput
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val side = minOf(size.width, size.height).coerceAtLeast(1).toFloat()
+                    var cx = (down.position.x / side).coerceIn(0f, 1f)
+                    var cy = (down.position.y / side).coerceIn(0f, 1f)
+                    down.consume()
+                    onMyTouchChange(true, cx, cy)
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id }
+                                ?: event.changes.firstOrNull { it.pressed }
+                            if (change == null || !change.pressed) {
+                                break
+                            }
+                            cx = (change.position.x / side).coerceIn(0f, 1f)
+                            cy = (change.position.y / side).coerceIn(0f, 1f)
+                            onMyTouchChange(true, cx, cy)
+                            change.consume()
+                        }
+                    } finally {
+                        onMyTouchChange(false, cx, cy)
+                    }
+                }
+            }
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val side = size.minDimension
+            val sensorRadiusPx = side * TouchSyncPolicy.CURSOR_SENSOR_RADIUS
+
+            val gridColor = Color(0x15B48BA3)
+            val divisions = if (isCompact) 2 else 4
+            for (i in 1 until divisions) {
+                val pos = side * i / divisions
+                drawLine(
+                    color = gridColor,
+                    start = Offset(pos, 0f),
+                    end = Offset(pos, side),
+                    strokeWidth = 1f
+                )
+                drawLine(
+                    color = gridColor,
+                    start = Offset(0f, pos),
+                    end = Offset(side, pos),
+                    strokeWidth = 1f
+                )
+            }
+
+            val myCenter = Offset(myX * side, myY * side)
+            val partnerCenter = Offset(partnerX * side, partnerY * side)
+
+            if (myHolding && partnerHolding && !isMatched) {
+                drawLine(
+                    color = Color(0x458E6BBF),
+                    start = myCenter,
+                    end = partnerCenter,
+                    strokeWidth = if (isCompact) 2f else 3f,
+                    pathEffect = dashEffect
+                )
+            }
+
+            // Partnerin algı dairesi
+            if (partnerHolding) {
+                val ringColor = if (isMatched) MatchedCrimson else PartnerCursorPrimary
+                val pulseR = sensorRadiusPx * (1f + waveProgress * 0.26f)
+                drawCircle(
+                    color = ringColor.copy(alpha = (1f - waveProgress) * 0.24f),
+                    radius = pulseR,
+                    center = partnerCenter,
+                    style = Stroke(width = if (isCompact) 2f else 3f)
+                )
+                drawCircle(
+                    color = ringColor.copy(alpha = if (isMatched) 0.24f else 0.16f),
+                    radius = sensorRadiusPx,
+                    center = partnerCenter
+                )
+                drawCircle(
+                    color = ringColor.copy(alpha = if (isMatched) 0.92f else 0.72f),
+                    radius = sensorRadiusPx,
+                    center = partnerCenter,
+                    style = Stroke(
+                        width = if (isCompact) 2.5f else if (isMatched) 4.5f else 3f,
+                        pathEffect = if (isMatched) null else dashEffect
+                    )
+                )
+            }
+
+            // Kendi algı dairem
+            if (myHolding) {
+                val ringColor = if (isMatched) MatchedCrimson else MyCursorPrimary
+                val pulseR = sensorRadiusPx * (1f + waveProgress * 0.25f)
+                drawCircle(
+                    color = ringColor.copy(alpha = (1f - waveProgress) * 0.24f),
+                    radius = pulseR,
+                    center = myCenter,
+                    style = Stroke(width = if (isCompact) 2f else 3f)
+                )
+                drawCircle(
+                    color = ringColor.copy(alpha = if (isMatched) 0.24f else 0.16f),
+                    radius = sensorRadiusPx,
+                    center = myCenter
+                )
+                drawCircle(
+                    color = ringColor.copy(alpha = if (isMatched) 0.95f else 0.78f),
+                    radius = sensorRadiusPx,
+                    center = myCenter,
+                    style = Stroke(width = if (isCompact) 2.5f else if (isMatched) 4.5f else 3f)
+                )
+            }
+
+            // Eşleşme şok dalgaları
+            if (isMatched) {
+                val mid = Offset(
+                    (myCenter.x + partnerCenter.x) / 2f,
+                    (myCenter.y + partnerCenter.y) / 2f
+                )
+                drawLine(
+                    color = MatchedCrimson.copy(alpha = 0.75f),
+                    start = myCenter,
+                    end = partnerCenter,
+                    strokeWidth = if (isCompact) 4f else 6f
+                )
+                val waves = if (isCompact) 2 else 3
+                for (i in 0 until waves) {
+                    val p = (waveProgress + i.toFloat() / waves) % 1f
+                    val r = sensorRadiusPx * (0.75f + p * 1.9f)
+                    drawCircle(
+                        color = MatchedCrimson.copy(alpha = (1f - p) * 0.62f),
+                        radius = r,
+                        center = mid,
+                        style = Stroke(width = (if (isCompact) 4f else 7f) * (1f - p * 0.5f))
+                    )
+                }
+            }
+        }
+
+        // Boşta iken minimal / büyük önizleme
+        if (!myHolding && !partnerHolding) {
+            if (isCompact) {
+                Column(
+                    modifier = Modifier.align(Alignment.Center),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        FingerprintPreviewDot(
+                            bgBrush = Brush.linearGradient(listOf(MyCursorLight, MyCursorPrimary)),
+                            rotationDeg = 8f,
+                            dotSize = 28.dp
+                        )
+                        FingerprintPreviewDot(
+                            bgBrush = Brush.linearGradient(listOf(PartnerCursorLight, PartnerCursorPrimary)),
+                            rotationDeg = -8f,
+                            dotSize = 28.dp
+                        )
+                    }
+                    Text(
+                        text = "Basılı tut",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            color = InkSecondary,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 11.sp
+                        )
+                    )
+                }
+            } else {
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .padding(horizontal = 24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        FingerprintPreviewDot(
+                            bgBrush = Brush.linearGradient(listOf(MyCursorLight, MyCursorPrimary)),
+                            rotationDeg = 8f,
+                            dotSize = 42.dp
+                        )
+                        Icon(
+                            imageVector = IkappIcons.Heart,
+                            contentDescription = null,
+                            tint = PrimaryCoral.copy(alpha = 0.55f),
+                            modifier = Modifier.size(18.dp)
+                        )
+                        FingerprintPreviewDot(
+                            bgBrush = Brush.linearGradient(listOf(PartnerCursorLight, PartnerCursorPrimary)),
+                            rotationDeg = -8f,
+                            dotSize = 42.dp
+                        )
+                    }
+                    Text(
+                        text = "Parmağını kare alanda basılı tut ve kaydır",
+                        style = MaterialTheme.typography.labelLarge.copy(
+                            color = InkPrimary,
+                            fontWeight = FontWeight.Bold
+                        ),
+                        textAlign = TextAlign.Center
+                    )
+                    Text(
+                        text = "$partnerName ile parmak izi algı daireleriniz aynı yere gelince telefonlarınız birlikte titrer.",
+                        style = MaterialTheme.typography.labelSmall.copy(color = InkSecondary),
+                        textAlign = TextAlign.Center
+                    )
+                }
+            }
+        }
+
+        // Eşin parmak izi imleci
+        if (partnerHolding && boardSizePx > 0) {
+            val px = (partnerX * boardSizePx - cursorWrapHalfPx).roundToInt()
+            val py = (partnerY * boardSizePx - cursorBadgeHalfPx).roundToInt()
+            FingerprintCursorBadge(
+                label = if (isCompact) null else partnerName.take(10),
+                gradient = if (isMatched) {
+                    listOf(Color(0xFFFF5E7E), MatchedCrimson)
+                } else {
+                    listOf(PartnerCursorLight, PartnerCursorPrimary)
+                },
+                labelBg = if (isMatched) MatchedCrimson else PartnerCursorPrimary,
+                rotationDeg = -8f,
+                scale = if (isMatched) matchPulseScale else 1f,
+                badgeDp = cursorBadgeDp,
+                modifier = Modifier
+                    .offset { IntOffset(px, py) }
+                    .width(cursorWrapWidthDp)
+            )
+        }
+
+        // Kendi parmak izi imlecin
+        if (myHolding && boardSizePx > 0) {
+            val mx = (myX * boardSizePx - cursorWrapHalfPx).roundToInt()
+            val my = (myY * boardSizePx - cursorBadgeHalfPx).roundToInt()
+            FingerprintCursorBadge(
+                label = if (isCompact) null else "Sen",
+                gradient = if (isMatched) {
+                    listOf(Color(0xFFFF4D6D), MatchedCrimson)
+                } else {
+                    listOf(MyCursorLight, MyCursorPrimary)
+                },
+                labelBg = if (isMatched) MatchedCrimson else MyCursorPrimary,
+                rotationDeg = 8f,
+                scale = if (isMatched) matchPulseScale else 1.04f,
+                badgeDp = cursorBadgeDp,
+                modifier = Modifier
+                    .offset { IntOffset(mx, my) }
+                    .width(cursorWrapWidthDp)
+            )
+        }
+
+        // Çakışma anında ortada atan kalp
+        if (isMatched && boardSizePx > 0) {
+            val heartBoxDp = if (isCompact) 20.dp else 28.dp
+            val heartHalfPx = with(density) { (heartBoxDp / 2).toPx() }
+            val midX = (((myX + partnerX) / 2f) * boardSizePx - heartHalfPx).roundToInt()
+            val midY = (((myY + partnerY) / 2f) * boardSizePx - heartHalfPx).roundToInt()
+            Box(
+                modifier = Modifier
+                    .offset { IntOffset(midX, midY) }
+                    .size(heartBoxDp)
+                    .scale(matchPulseScale)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.94f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = IkappIcons.Heart,
+                    contentDescription = "Buluştunuz",
+                    tint = MatchedCrimson,
+                    modifier = Modifier.size(if (isCompact) 12.dp else 16.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun FingerprintCursorBadge(
-    label: String,
+    label: String?,
     gradient: List<Color>,
     labelBg: Color,
     rotationDeg: Float,
     scale: Float,
-    badgeDp: androidx.compose.ui.unit.Dp,
+    badgeDp: Dp,
     modifier: Modifier = Modifier
 ) {
     Column(
@@ -897,7 +1059,7 @@ private fun FingerprintCursorBadge(
                 .scale(scale)
                 .clip(CircleShape)
                 .background(Brush.linearGradient(gradient))
-                .border(2.dp, Color.White, CircleShape),
+                .border(if (label == null) 1.5.dp else 2.dp, Color.White, CircleShape),
             contentAlignment = Alignment.Center
         ) {
             Icon(
@@ -909,21 +1071,23 @@ private fun FingerprintCursorBadge(
                     .graphicsLayer { rotationZ = rotationDeg }
             )
         }
-        Spacer(Modifier.height(3.dp))
-        Surface(
-            shape = RoundedCornerShape(10.dp),
-            color = labelBg.copy(alpha = 0.92f)
-        ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall.copy(
-                    color = Color.White,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold
-                ),
-                maxLines = 1,
-                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
-            )
+        if (label != null) {
+            Spacer(Modifier.height(3.dp))
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = labelBg.copy(alpha = 0.92f)
+            ) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        color = Color.White,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold
+                    ),
+                    maxLines = 1,
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                )
+            }
         }
     }
 }
@@ -931,14 +1095,15 @@ private fun FingerprintCursorBadge(
 @Composable
 private fun FingerprintPreviewDot(
     bgBrush: Brush,
-    rotationDeg: Float
+    rotationDeg: Float,
+    dotSize: Dp = 40.dp
 ) {
     Box(
         modifier = Modifier
-            .size(40.dp)
+            .size(dotSize)
             .clip(CircleShape)
             .background(bgBrush)
-            .border(2.dp, Color.White, CircleShape),
+            .border(1.5.dp, Color.White, CircleShape),
         contentAlignment = Alignment.Center
     ) {
         Icon(
@@ -946,8 +1111,35 @@ private fun FingerprintPreviewDot(
             contentDescription = null,
             tint = Color.White,
             modifier = Modifier
-                .size(24.dp)
+                .size(dotSize * 0.6f)
                 .graphicsLayer { rotationZ = rotationDeg }
+        )
+    }
+}
+
+@Composable
+private fun MinimalColorDot(
+    color: Color,
+    label: String
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(7.dp)
+                .clip(CircleShape)
+                .background(color)
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(
+                color = InkSecondary,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold
+            ),
+            maxLines = 1
         )
     }
 }
