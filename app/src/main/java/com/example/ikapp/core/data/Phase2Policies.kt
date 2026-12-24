@@ -109,6 +109,15 @@ object TouchSyncPolicy {
     const val IDLE_POLL_MS = 650L
     const val CURSOR_SENSOR_RADIUS = 0.11f
     const val CURSOR_MATCH_DISTANCE = CURSOR_SENSOR_RADIUS * 2f
+    const val CURSOR_BADGE_RATIO = 0.145f
+
+    /**
+     * Mevcut genişlik ve yükseklik sınırları içine sığan en büyük 1:1 kare kenar uzunluğunu hesaplar.
+     */
+    fun computeAutoSquareSide(availableWidth: Float, availableHeight: Float): Float {
+        if (availableWidth <= 0f || availableHeight <= 0f) return 0f
+        return minOf(availableWidth, availableHeight)
+    }
 
     fun isPartnerActivelyHolding(
         isHolding: Boolean,

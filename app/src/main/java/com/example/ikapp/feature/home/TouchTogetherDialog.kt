@@ -15,11 +15,11 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -29,7 +29,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -39,6 +38,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -97,8 +97,33 @@ private val PartnerCursorLight = Color(0xFF8A70FF)
 private val MatchedCrimson = Color(0xFFFF2E63)
 
 /**
+ * Minimal kart <-> Tam ekran geçişlerinde imleç konumlarını kayıpsız koruyan ortak durum.
+ */
+@Stable
+class TouchPadSharedState(initialPartnerHolding: Boolean) {
+    var myX by mutableFloatStateOf(0.32f)
+    var myY by mutableFloatStateOf(0.50f)
+    var partnerHolding by mutableStateOf(initialPartnerHolding)
+    var partnerX by mutableFloatStateOf(0.68f)
+    var partnerY by mutableFloatStateOf(0.50f)
+    var demoPartnerHolding by mutableStateOf(false)
+    var demoPresetIndex by mutableIntStateOf(0)
+}
+
+@Composable
+fun rememberTouchPadSharedState(initialPartnerHolding: Boolean): TouchPadSharedState {
+    val state = remember { TouchPadSharedState(initialPartnerHolding) }
+    LaunchedEffect(initialPartnerHolding) {
+        if (initialPartnerHolding && !state.partnerHolding) {
+            state.partnerHolding = true
+        }
+    }
+    return state
+}
+
+/**
  * Ana ekrana gömülü minimal 1:1 kare dokunma kartı.
- * İstenildiğinde "Büyüt" ile büyük tam ekran deneyimine geçer.
+ * İstenildiğinde "Büyüt" ile ekrana otomatik ölçeklenen büyük tam ekran deneyimine geçer.
  */
 @Composable
 fun TouchTogetherHomeCard(
@@ -110,6 +135,7 @@ fun TouchTogetherHomeCard(
     onSyncTouch: suspend (isHolding: Boolean, x: Float, y: Float) -> RepoResult<TouchSyncState>,
     onPollTouch: suspend () -> RepoResult<TouchSyncState>,
     onExpand: () -> Unit,
+    sharedState: TouchPadSharedState = rememberTouchPadSharedState(initialPartnerHolding),
     modifier: Modifier = Modifier
 ) {
     GlassCard(
@@ -121,7 +147,7 @@ fun TouchTogetherHomeCard(
             myName = myName,
             partnerName = partnerName,
             isRemoteMode = isRemoteMode,
-            initialPartnerHolding = initialPartnerHolding,
+            sharedState = sharedState,
             isActive = isActive,
             isFullscreen = false,
             onSyncTouch = onSyncTouch,
@@ -132,7 +158,8 @@ fun TouchTogetherHomeCard(
 }
 
 /**
- * İstenildiğinde büyütülen geniş tam ekran kare dokunma alanı.
+ * Büyütüldüğünde ekranın mevcut genişlik ve yüksekliğine göre en büyük 1:1 kareye
+ * otomatik ölçeklenen (auto-scale) tam ekran dokunma alanı.
  */
 @Composable
 fun TouchTogetherDialog(
@@ -142,7 +169,8 @@ fun TouchTogetherDialog(
     initialPartnerHolding: Boolean,
     onSyncTouch: suspend (isHolding: Boolean, x: Float, y: Float) -> RepoResult<TouchSyncState>,
     onPollTouch: suspend () -> RepoResult<TouchSyncState>,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    sharedState: TouchPadSharedState = rememberTouchPadSharedState(initialPartnerHolding)
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -151,7 +179,7 @@ fun TouchTogetherDialog(
         onDismissRequest = {
             HapticAndNotificationHelper.stopContinuousVibration(context)
             if (isRemoteMode) {
-                scope.launch { runCatching { onSyncTouch(false, 0.5f, 0.5f) } }
+                scope.launch { runCatching { onSyncTouch(false, sharedState.myX, sharedState.myY) } }
             }
             onDismiss()
         },
@@ -166,14 +194,13 @@ fun TouchTogetherDialog(
                     .fillMaxSize()
                     .statusBarsPadding()
                     .navigationBarsPadding()
-                    .padding(horizontal = 18.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.SpaceBetween
+                    .padding(horizontal = 12.dp, vertical = 12.dp)
             ) {
                 TouchTogetherPanel(
                     myName = myName,
                     partnerName = partnerName,
                     isRemoteMode = isRemoteMode,
-                    initialPartnerHolding = initialPartnerHolding,
+                    sharedState = sharedState,
                     isActive = true,
                     isFullscreen = true,
                     onSyncTouch = onSyncTouch,
@@ -181,7 +208,7 @@ fun TouchTogetherDialog(
                     onToggleFullscreen = {
                         HapticAndNotificationHelper.stopContinuousVibration(context)
                         if (isRemoteMode) {
-                            scope.launch { runCatching { onSyncTouch(false, 0.5f, 0.5f) } }
+                            scope.launch { runCatching { onSyncTouch(false, sharedState.myX, sharedState.myY) } }
                         }
                         onDismiss()
                     },
@@ -197,7 +224,7 @@ private fun TouchTogetherPanel(
     myName: String,
     partnerName: String,
     isRemoteMode: Boolean,
-    initialPartnerHolding: Boolean,
+    sharedState: TouchPadSharedState,
     isActive: Boolean,
     isFullscreen: Boolean,
     onSyncTouch: suspend (isHolding: Boolean, x: Float, y: Float) -> RepoResult<TouchSyncState>,
@@ -208,15 +235,6 @@ private fun TouchTogetherPanel(
     val context = LocalContext.current
 
     var myHolding by remember { mutableStateOf(false) }
-    var myX by remember { mutableFloatStateOf(0.32f) }
-    var myY by remember { mutableFloatStateOf(0.5f) }
-
-    var partnerHolding by remember { mutableStateOf(initialPartnerHolding) }
-    var partnerX by remember { mutableFloatStateOf(0.68f) }
-    var partnerY by remember { mutableFloatStateOf(0.5f) }
-
-    var demoPartnerHolding by remember { mutableStateOf(false) }
-    var demoPresetIndex by remember { mutableIntStateOf(0) }
     val demoTargets = remember {
         listOf(
             0.50f to 0.50f,
@@ -230,15 +248,9 @@ private fun TouchTogetherPanel(
     var matchedSeconds by remember { mutableIntStateOf(0) }
     var networkError by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(initialPartnerHolding) {
-        if (initialPartnerHolding && !partnerHolding) {
-            partnerHolding = true
-        }
-    }
-
-    val effectivePartnerHolding = if (isRemoteMode) partnerHolding else demoPartnerHolding
-    val targetPartnerX = if (isRemoteMode) partnerX else demoTargets[demoPresetIndex].first
-    val targetPartnerY = if (isRemoteMode) partnerY else demoTargets[demoPresetIndex].second
+    val effectivePartnerHolding = if (isRemoteMode) sharedState.partnerHolding else sharedState.demoPartnerHolding
+    val targetPartnerX = if (isRemoteMode) sharedState.partnerX else demoTargets[sharedState.demoPresetIndex].first
+    val targetPartnerY = if (isRemoteMode) sharedState.partnerY else demoTargets[sharedState.demoPresetIndex].second
 
     val smoothPartnerX by animateFloatAsState(
         targetValue = targetPartnerX,
@@ -253,16 +265,16 @@ private fun TouchTogetherPanel(
 
     val isMatched = isActive && TouchSyncPolicy.areCursorsTouching(
         myHolding = myHolding,
-        myX = myX,
-        myY = myY,
+        myX = sharedState.myX,
+        myY = sharedState.myY,
         partnerHolding = effectivePartnerHolding,
         partnerX = smoothPartnerX,
         partnerY = smoothPartnerY
     )
 
     val latestMyHolding by rememberUpdatedState(myHolding)
-    val latestMyX by rememberUpdatedState(myX)
-    val latestMyY by rememberUpdatedState(myY)
+    val latestMyX by rememberUpdatedState(sharedState.myX)
+    val latestMyY by rememberUpdatedState(sharedState.myY)
     val latestIsMatched by rememberUpdatedState(isMatched)
 
     LaunchedEffect(isActive) {
@@ -280,10 +292,10 @@ private fun TouchTogetherPanel(
             if (isRemoteMode) {
                 when (val res = onSyncTouch(true, latestMyX, latestMyY)) {
                     is RepoResult.Success -> {
-                        partnerHolding = res.data.partnerHolding
+                        sharedState.partnerHolding = res.data.partnerHolding
                         if (res.data.partnerHolding) {
-                            partnerX = res.data.partnerX
-                            partnerY = res.data.partnerY
+                            sharedState.partnerX = res.data.partnerX
+                            sharedState.partnerY = res.data.partnerY
                         }
                         networkError = null
                     }
@@ -331,17 +343,17 @@ private fun TouchTogetherPanel(
                 when (res) {
                     is RepoResult.Success -> {
                         failCount = 0
-                        partnerHolding = res.data.partnerHolding
+                        sharedState.partnerHolding = res.data.partnerHolding
                         if (res.data.partnerHolding) {
-                            partnerX = res.data.partnerX
-                            partnerY = res.data.partnerY
+                            sharedState.partnerX = res.data.partnerX
+                            sharedState.partnerY = res.data.partnerY
                         }
                         networkError = null
                     }
                     is RepoResult.Error -> {
                         failCount++
                         if (failCount >= 3) {
-                            partnerHolding = false
+                            sharedState.partnerHolding = false
                             networkError = "Bağlantı zayıf..."
                         }
                     }
@@ -422,8 +434,8 @@ private fun TouchTogetherPanel(
                 isActive = isActive,
                 isCompact = true,
                 myHolding = myHolding,
-                myX = myX,
-                myY = myY,
+                myX = sharedState.myX,
+                myY = sharedState.myY,
                 partnerHolding = effectivePartnerHolding,
                 partnerX = smoothPartnerX,
                 partnerY = smoothPartnerY,
@@ -433,8 +445,8 @@ private fun TouchTogetherPanel(
                 borderColor = padBorderColor,
                 onMyTouchChange = { holding, x, y ->
                     myHolding = holding
-                    myX = x
-                    myY = y
+                    sharedState.myX = x
+                    sharedState.myY = y
                 },
                 modifier = Modifier.size(138.dp)
             )
@@ -514,14 +526,14 @@ private fun TouchTogetherPanel(
 
                 if (!isRemoteMode) {
                     Surface(
-                        onClick = { demoPartnerHolding = !demoPartnerHolding },
+                        onClick = { sharedState.demoPartnerHolding = !sharedState.demoPartnerHolding },
                         shape = RoundedCornerShape(12.dp),
-                        color = if (demoPartnerHolding) AccentMint else Color.White.copy(alpha = 0.85f)
+                        color = if (sharedState.demoPartnerHolding) AccentMint else Color.White.copy(alpha = 0.85f)
                     ) {
                         Text(
-                            text = if (demoPartnerHolding) "Demo açık ✓" else "Demo imleci aç",
+                            text = if (sharedState.demoPartnerHolding) "Demo açık ✓" else "Demo imleci aç",
                             style = MaterialTheme.typography.labelSmall.copy(
-                                color = if (demoPartnerHolding) SuccessGreen else PartnerCursorPrimary,
+                                color = if (sharedState.demoPartnerHolding) SuccessGreen else PartnerCursorPrimary,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 11.sp
                             ),
@@ -534,7 +546,15 @@ private fun TouchTogetherPanel(
         return
     }
 
-    // ---- TAM EKRAN BÜYÜK DENEYİM ----
+    // ---- TAM EKRAN OTO-ÖLÇEKLENEN BÜYÜK DENEYİM ----
+    var enteredFullscreen by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { enteredFullscreen = true }
+    val entryScale by animateFloatAsState(
+        targetValue = if (enteredFullscreen) 1f else 0.90f,
+        animationSpec = tween(durationMillis = 220),
+        label = "fullscreenEntryScale"
+    )
+
     val fullBadgeLabel = when {
         isMatched -> "🔥 BULUŞTUNUZ • %02d:%02d".format(matchedSeconds / 60, matchedSeconds % 60)
         myHolding && effectivePartnerHolding -> "Yaklaş! Algı dairelerini birleştir"
@@ -544,13 +564,14 @@ private fun TouchTogetherPanel(
     }
 
     Column(
-        modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.SpaceBetween,
+        modifier = modifier.fillMaxSize(),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         // Üst başlık + Küçült butonu
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
@@ -581,32 +602,41 @@ private fun TouchTogetherPanel(
             }
         }
 
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+        Spacer(Modifier.height(8.dp))
+
+        CategoryChipBadge(
+            label = fullBadgeLabel,
+            backgroundColor = when {
+                isMatched -> MatchedCrimson
+                effectivePartnerHolding -> Color(0xFFE7ECFF)
+                else -> PrimaryCoralSoft
+            },
+            contentColor = when {
+                isMatched -> Color.White
+                effectivePartnerHolding -> PartnerCursorPrimary
+                else -> PrimaryCoral
+            }
+        )
+
+        // Mevcut ekrana (genişlik & yükseklik) sığan EN BÜYÜK 1:1 kareye otomatik ölçeklenir
+        BoxWithConstraints(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .padding(vertical = 10.dp),
+            contentAlignment = Alignment.Center
         ) {
-            CategoryChipBadge(
-                label = fullBadgeLabel,
-                backgroundColor = when {
-                    isMatched -> MatchedCrimson
-                    effectivePartnerHolding -> Color(0xFFE7ECFF)
-                    else -> PrimaryCoralSoft
-                },
-                contentColor = when {
-                    isMatched -> Color.White
-                    effectivePartnerHolding -> PartnerCursorPrimary
-                    else -> PrimaryCoral
-                }
-            )
+            val autoSquareSideDp = TouchSyncPolicy
+                .computeAutoSquareSide(maxWidth.value, maxHeight.value)
+                .dp
 
             TouchSquareBoard(
                 partnerName = partnerName,
                 isActive = isActive,
                 isCompact = false,
                 myHolding = myHolding,
-                myX = myX,
-                myY = myY,
+                myX = sharedState.myX,
+                myY = sharedState.myY,
                 partnerHolding = effectivePartnerHolding,
                 partnerX = smoothPartnerX,
                 partnerY = smoothPartnerY,
@@ -616,18 +646,19 @@ private fun TouchTogetherPanel(
                 borderColor = padBorderColor,
                 onMyTouchChange = { holding, x, y ->
                     myHolding = holding
-                    myX = x
-                    myY = y
+                    sharedState.myX = x
+                    sharedState.myY = y
                 },
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .widthIn(max = 520.dp)
-                    .aspectRatio(1f)
+                    .size(autoSquareSideDp)
+                    .scale(entryScale)
             )
         }
 
         Column(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 6.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -667,26 +698,26 @@ private fun TouchTogetherPanel(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Surface(
-                        onClick = { demoPartnerHolding = !demoPartnerHolding },
+                        onClick = { sharedState.demoPartnerHolding = !sharedState.demoPartnerHolding },
                         shape = RoundedCornerShape(18.dp),
-                        color = if (demoPartnerHolding) AccentMint else Color.White.copy(alpha = 0.9f)
+                        color = if (sharedState.demoPartnerHolding) AccentMint else Color.White.copy(alpha = 0.9f)
                     ) {
                         Text(
-                            text = if (demoPartnerHolding) {
+                            text = if (sharedState.demoPartnerHolding) {
                                 "Demo: $partnerName açık ✓"
                             } else {
                                 "Demo: $partnerName imlecini aç"
                             },
                             style = MaterialTheme.typography.labelSmall.copy(
-                                color = if (demoPartnerHolding) SuccessGreen else PartnerCursorPrimary,
+                                color = if (sharedState.demoPartnerHolding) SuccessGreen else PartnerCursorPrimary,
                                 fontWeight = FontWeight.Bold
                             ),
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
                         )
                     }
-                    if (demoPartnerHolding) {
+                    if (sharedState.demoPartnerHolding) {
                         Surface(
-                            onClick = { demoPresetIndex = (demoPresetIndex + 1) % demoTargets.size },
+                            onClick = { sharedState.demoPresetIndex = (sharedState.demoPresetIndex + 1) % demoTargets.size },
                             shape = RoundedCornerShape(18.dp),
                             color = PrimaryCoralSoft
                         ) {
@@ -726,12 +757,20 @@ private fun TouchSquareBoard(
 ) {
     val density = LocalDensity.current
     var boardSizePx by remember { mutableIntStateOf(0) }
-    val cornerRadius = if (isCompact) 20.dp else 30.dp
-    val cursorBadgeDp = if (isCompact) 28.dp else 50.dp
-    val cursorWrapWidthDp = if (isCompact) cursorBadgeDp else 104.dp
+    val boardSideDp = if (boardSizePx > 0) {
+        with(density) { boardSizePx.toDp() }
+    } else {
+        if (isCompact) 138.dp else 360.dp
+    }
+
+    // Tüm iç öğeler (imleç, kalp, köşe yarıçapı, çizgiler) kare boyutuna göre otomatik ölçeklenir
+    val cornerRadius = (boardSideDp * 0.092f).coerceIn(18.dp, 34.dp)
+    val cursorBadgeDp = (boardSideDp * TouchSyncPolicy.CURSOR_BADGE_RATIO).coerceIn(22.dp, 64.dp)
+    val showCursorLabels = !isCompact && boardSideDp >= 220.dp
+    val cursorWrapWidthDp = if (showCursorLabels) maxOf(cursorBadgeDp, 104.dp) else cursorBadgeDp
     val cursorWrapHalfPx = with(density) { (cursorWrapWidthDp / 2).toPx() }
     val cursorBadgeHalfPx = with(density) { (cursorBadgeDp / 2).toPx() }
-    val dashEffect = remember { PathEffect.dashPathEffect(floatArrayOf(10f, 7f), 0f) }
+    val previewDotDp = (boardSideDp * 0.145f).coerceIn(24.dp, 46.dp)
 
     Box(
         modifier = modifier
@@ -786,6 +825,12 @@ private fun TouchSquareBoard(
         Canvas(modifier = Modifier.fillMaxSize()) {
             val side = size.minDimension
             val sensorRadiusPx = side * TouchSyncPolicy.CURSOR_SENSOR_RADIUS
+            val ringStroke = (side * 0.0085f).coerceIn(2f, 5.5f)
+            val matchedStroke = (side * 0.012f).coerceIn(3f, 7f)
+            val dashEffect = PathEffect.dashPathEffect(
+                floatArrayOf((side * 0.028f).coerceAtLeast(6f), (side * 0.018f).coerceAtLeast(4f)),
+                0f
+            )
 
             val gridColor = Color(0x15B48BA3)
             val divisions = if (isCompact) 2 else 4
@@ -813,12 +858,12 @@ private fun TouchSquareBoard(
                     color = Color(0x458E6BBF),
                     start = myCenter,
                     end = partnerCenter,
-                    strokeWidth = if (isCompact) 2f else 3f,
+                    strokeWidth = ringStroke * 0.85f,
                     pathEffect = dashEffect
                 )
             }
 
-            // Partnerin algı dairesi
+            // Partnerin algı dairesi (kare boyutuna orantılı)
             if (partnerHolding) {
                 val ringColor = if (isMatched) MatchedCrimson else PartnerCursorPrimary
                 val pulseR = sensorRadiusPx * (1f + waveProgress * 0.26f)
@@ -826,7 +871,7 @@ private fun TouchSquareBoard(
                     color = ringColor.copy(alpha = (1f - waveProgress) * 0.24f),
                     radius = pulseR,
                     center = partnerCenter,
-                    style = Stroke(width = if (isCompact) 2f else 3f)
+                    style = Stroke(width = ringStroke * 0.75f)
                 )
                 drawCircle(
                     color = ringColor.copy(alpha = if (isMatched) 0.24f else 0.16f),
@@ -838,13 +883,13 @@ private fun TouchSquareBoard(
                     radius = sensorRadiusPx,
                     center = partnerCenter,
                     style = Stroke(
-                        width = if (isCompact) 2.5f else if (isMatched) 4.5f else 3f,
+                        width = if (isMatched) matchedStroke else ringStroke,
                         pathEffect = if (isMatched) null else dashEffect
                     )
                 )
             }
 
-            // Kendi algı dairem
+            // Kendi algı dairem (kare boyutuna orantılı)
             if (myHolding) {
                 val ringColor = if (isMatched) MatchedCrimson else MyCursorPrimary
                 val pulseR = sensorRadiusPx * (1f + waveProgress * 0.25f)
@@ -852,7 +897,7 @@ private fun TouchSquareBoard(
                     color = ringColor.copy(alpha = (1f - waveProgress) * 0.24f),
                     radius = pulseR,
                     center = myCenter,
-                    style = Stroke(width = if (isCompact) 2f else 3f)
+                    style = Stroke(width = ringStroke * 0.75f)
                 )
                 drawCircle(
                     color = ringColor.copy(alpha = if (isMatched) 0.24f else 0.16f),
@@ -863,7 +908,7 @@ private fun TouchSquareBoard(
                     color = ringColor.copy(alpha = if (isMatched) 0.95f else 0.78f),
                     radius = sensorRadiusPx,
                     center = myCenter,
-                    style = Stroke(width = if (isCompact) 2.5f else if (isMatched) 4.5f else 3f)
+                    style = Stroke(width = if (isMatched) matchedStroke else ringStroke)
                 )
             }
 
@@ -877,9 +922,10 @@ private fun TouchSquareBoard(
                     color = MatchedCrimson.copy(alpha = 0.75f),
                     start = myCenter,
                     end = partnerCenter,
-                    strokeWidth = if (isCompact) 4f else 6f
+                    strokeWidth = matchedStroke
                 )
                 val waves = if (isCompact) 2 else 3
+                val waveStroke = (side * 0.016f).coerceIn(3.5f, 8.5f)
                 for (i in 0 until waves) {
                     val p = (waveProgress + i.toFloat() / waves) % 1f
                     val r = sensorRadiusPx * (0.75f + p * 1.9f)
@@ -887,7 +933,7 @@ private fun TouchSquareBoard(
                         color = MatchedCrimson.copy(alpha = (1f - p) * 0.62f),
                         radius = r,
                         center = mid,
-                        style = Stroke(width = (if (isCompact) 4f else 7f) * (1f - p * 0.5f))
+                        style = Stroke(width = waveStroke * (1f - p * 0.5f))
                     )
                 }
             }
@@ -895,7 +941,7 @@ private fun TouchSquareBoard(
 
         // Boşta iken minimal / büyük önizleme
         if (!myHolding && !partnerHolding) {
-            if (isCompact) {
+            if (isCompact || boardSideDp < 220.dp) {
                 Column(
                     modifier = Modifier.align(Alignment.Center),
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -908,12 +954,12 @@ private fun TouchSquareBoard(
                         FingerprintPreviewDot(
                             bgBrush = Brush.linearGradient(listOf(MyCursorLight, MyCursorPrimary)),
                             rotationDeg = 8f,
-                            dotSize = 28.dp
+                            dotSize = previewDotDp
                         )
                         FingerprintPreviewDot(
                             bgBrush = Brush.linearGradient(listOf(PartnerCursorLight, PartnerCursorPrimary)),
                             rotationDeg = -8f,
-                            dotSize = 28.dp
+                            dotSize = previewDotDp
                         )
                     }
                     Text(
@@ -940,7 +986,7 @@ private fun TouchSquareBoard(
                         FingerprintPreviewDot(
                             bgBrush = Brush.linearGradient(listOf(MyCursorLight, MyCursorPrimary)),
                             rotationDeg = 8f,
-                            dotSize = 42.dp
+                            dotSize = previewDotDp
                         )
                         Icon(
                             imageVector = IkappIcons.Heart,
@@ -951,7 +997,7 @@ private fun TouchSquareBoard(
                         FingerprintPreviewDot(
                             bgBrush = Brush.linearGradient(listOf(PartnerCursorLight, PartnerCursorPrimary)),
                             rotationDeg = -8f,
-                            dotSize = 42.dp
+                            dotSize = previewDotDp
                         )
                     }
                     Text(
@@ -976,7 +1022,7 @@ private fun TouchSquareBoard(
             val px = (partnerX * boardSizePx - cursorWrapHalfPx).roundToInt()
             val py = (partnerY * boardSizePx - cursorBadgeHalfPx).roundToInt()
             FingerprintCursorBadge(
-                label = if (isCompact) null else partnerName.take(10),
+                label = if (showCursorLabels) partnerName.take(10) else null,
                 gradient = if (isMatched) {
                     listOf(Color(0xFFFF5E7E), MatchedCrimson)
                 } else {
@@ -997,7 +1043,7 @@ private fun TouchSquareBoard(
             val mx = (myX * boardSizePx - cursorWrapHalfPx).roundToInt()
             val my = (myY * boardSizePx - cursorBadgeHalfPx).roundToInt()
             FingerprintCursorBadge(
-                label = if (isCompact) null else "Sen",
+                label = if (showCursorLabels) "Sen" else null,
                 gradient = if (isMatched) {
                     listOf(Color(0xFFFF4D6D), MatchedCrimson)
                 } else {
@@ -1013,9 +1059,9 @@ private fun TouchSquareBoard(
             )
         }
 
-        // Çakışma anında ortada atan kalp
+        // Çakışma anında ortada atan kalp (kare boyutuna orantılı)
         if (isMatched && boardSizePx > 0) {
-            val heartBoxDp = if (isCompact) 20.dp else 28.dp
+            val heartBoxDp = (boardSideDp * 0.082f).coerceIn(16.dp, 36.dp)
             val heartHalfPx = with(density) { (heartBoxDp / 2).toPx() }
             val midX = (((myX + partnerX) / 2f) * boardSizePx - heartHalfPx).roundToInt()
             val midY = (((myY + partnerY) / 2f) * boardSizePx - heartHalfPx).roundToInt()
@@ -1032,7 +1078,7 @@ private fun TouchSquareBoard(
                     imageVector = IkappIcons.Heart,
                     contentDescription = "Buluştunuz",
                     tint = MatchedCrimson,
-                    modifier = Modifier.size(if (isCompact) 12.dp else 16.dp)
+                    modifier = Modifier.size(heartBoxDp * 0.58f)
                 )
             }
         }

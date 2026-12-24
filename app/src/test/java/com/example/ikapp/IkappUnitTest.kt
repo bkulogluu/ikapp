@@ -335,5 +335,12 @@ class IkappUnitTest {
         assertFalse(TouchSyncPolicy.areCursorsTouching(true, 0.10f, 0.10f, true, 0.90f, 0.90f))
         assertFalse(TouchSyncPolicy.areCursorsTouching(false, 0.5f, 0.5f, true, 0.5f, 0.5f))
         assertFalse(TouchSyncPolicy.areCursorsTouching(true, 0.5f, 0.5f, false, 0.5f, 0.5f))
+
+        // Kare alan otomatik ölçekleme: portre, yatay ve geçersiz boyutlar
+        assertEquals(380f, TouchSyncPolicy.computeAutoSquareSide(380f, 560f), 0.001f)
+        assertEquals(220f, TouchSyncPolicy.computeAutoSquareSide(740f, 220f), 0.001f)
+        assertEquals(0f, TouchSyncPolicy.computeAutoSquareSide(0f, 400f), 0.001f)
+        assertEquals(0f, TouchSyncPolicy.computeAutoSquareSide(400f, -10f), 0.001f)
+        assertTrue(TouchSyncPolicy.CURSOR_BADGE_RATIO < TouchSyncPolicy.CURSOR_MATCH_DISTANCE)
     }
 }

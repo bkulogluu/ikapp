@@ -123,6 +123,7 @@ fun HomeScreen(
     var nudgeStatus by remember { mutableStateOf<String?>(null) }
     var nudgeIsError by remember { mutableStateOf(false) }
     var showTouchPad by remember { mutableStateOf(false) }
+    val sharedTouchState = rememberTouchPadSharedState(partnerTouchHolding)
     var hideBgBanner by remember { mutableStateOf(false) }
 
     LaunchedEffect(openTouchPadInitially) {
@@ -620,7 +621,8 @@ fun HomeScreen(
             isActive = !showTouchPad,
             onSyncTouch = onSyncTouch,
             onPollTouch = onPollTouch,
-            onExpand = { showTouchPad = true }
+            onExpand = { showTouchPad = true },
+            sharedState = sharedTouchState
         )
 
         // Birincil Akıllı Geri Sayım Kartı
@@ -779,7 +781,8 @@ fun HomeScreen(
             initialPartnerHolding = partnerTouchHolding,
             onSyncTouch = onSyncTouch,
             onPollTouch = onPollTouch,
-            onDismiss = { showTouchPad = false }
+            onDismiss = { showTouchPad = false },
+            sharedState = sharedTouchState
         )
     }
 }
