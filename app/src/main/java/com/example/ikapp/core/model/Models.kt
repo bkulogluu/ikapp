@@ -133,7 +133,8 @@ data class DoodleItem(
     val isMine: Boolean,
     val imageBase64: String,
     val note: String,
-    val createdAtMillis: Long
+    val createdAtMillis: Long,
+    val isFavorite: Boolean = false
 )
 
 data class NudgeItem(
@@ -274,6 +275,7 @@ data class IkappUiState(
     val questionHistory: List<DailyQuestionHistoryItem> = emptyList(),
     val customQuestions: List<CustomQuestionItem> = emptyList(),
     val latestDoodle: DoodleItem? = null,
+    val doodles: List<DoodleItem> = emptyList(),
     val latestNudge: NudgeItem? = null,
     val todayNudgeCount: Int = 0,
     val lastSentNudgeAtMillis: Long = 0L,

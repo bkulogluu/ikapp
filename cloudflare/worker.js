@@ -286,6 +286,12 @@ async function buildCoupleState(env, me, dateKey) {
     else if (r.item_type === "VOICE") favVoiceSet.add(r.item_id);
   }
 
+  const favDoodleRows = await env.DB.prepare(
+    "SELECT doodle_id FROM favorite_doodles WHERE couple_id = ?"
+  ).bind(me.couple_id).all();
+  const favDoodleIds = (favDoodleRows.results || []).map((r) => r.doodle_id);
+  const favDoodleSet = new Set(favDoodleIds);
+
   const customQuestions = await buildCustomQuestions(env, me.couple_id, me.device_token);
   const partnerTouchRow = await env.DB.prepare(
     "SELECT display_name, is_holding, hold_started_at, updated_at FROM touch_presence WHERE couple_id = ? AND device_token <> ? LIMIT 1"
@@ -316,9 +322,12 @@ async function buildCoupleState(env, me, dateKey) {
           senderName: doodleRow.sender_name,
           isMine: doodleRow.device_token === me.device_token,
           note: doodleRow.note || "",
-          createdAt: doodleRow.created_at
+          createdAt: doodleRow.created_at,
+          isFavorite: favDoodleSet.has(doodleRow.id)
         }
       : null,
+    doodlesLatestAt: doodleRow?.created_at || 0,
+    favoriteDoodleIds: favDoodleIds,
     latestNudge: nudgeRow
       ? {
           id: nudgeRow.id,
@@ -612,6 +621,9 @@ export default {
           "SELECT id, device_token, sender_name, image_base64, note, created_at FROM doodles WHERE couple_id = ? ORDER BY created_at DESC LIMIT 1"
         ).bind(me.couple_id).first();
         if (!row) return json({ doodle: null });
+        const favRow = await env.DB.prepare(
+          "SELECT doodle_id FROM favorite_doodles WHERE couple_id = ? AND doodle_id = ?"
+        ).bind(me.couple_id, row.id).first();
         return json({
           doodle: {
             id: row.id,
@@ -619,12 +631,35 @@ export default {
             isMine: row.device_token === me.device_token,
             imageBase64: row.image_base64,
             note: row.note || "",
-            createdAt: row.created_at
+            createdAt: row.created_at,
+            isFavorite: Boolean(favRow)
           }
         });
       }
 
-      // 13) Yeni çizim & not gönder (çift başına son 5 çizim tutulur)
+      // 12b) Çiftin son çizimlerini + tüm favori çizimlerini getir
+      if (path === "/doodles" && request.method === "GET") {
+        const rows = await env.DB.prepare(
+          "SELECT id, device_token, sender_name, image_base64, note, created_at FROM doodles WHERE couple_id = ? ORDER BY created_at DESC LIMIT 24"
+        ).bind(me.couple_id).all();
+        const favRes = await env.DB.prepare(
+          "SELECT doodle_id FROM favorite_doodles WHERE couple_id = ?"
+        ).bind(me.couple_id).all();
+        const favSet = new Set((favRes.results || []).map((r) => r.doodle_id));
+        return json({
+          doodles: (rows.results || []).map((row) => ({
+            id: row.id,
+            senderName: row.sender_name,
+            isMine: row.device_token === me.device_token,
+            imageBase64: row.image_base64,
+            note: row.note || "",
+            createdAt: row.created_at,
+            isFavorite: favSet.has(row.id)
+          }))
+        });
+      }
+
+      // 13) Yeni çizim & not gönder (son 8 çizim + tüm favori çizimler korunur)
       if (path === "/doodle" && request.method === "POST") {
         const body = await request.json();
         const imageBase64 = String(body.imageBase64 || "").trim();
@@ -639,8 +674,8 @@ export default {
             "INSERT INTO doodles (id, couple_id, device_token, sender_name, image_base64, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)"
           ).bind(id, me.couple_id, me.device_token, me.display_name, imageBase64, note, now),
           env.DB.prepare(
-            "DELETE FROM doodles WHERE couple_id = ? AND id NOT IN (SELECT id FROM doodles WHERE couple_id = ? ORDER BY created_at DESC LIMIT 5)"
-          ).bind(me.couple_id, me.couple_id)
+            "DELETE FROM doodles WHERE couple_id = ? AND id NOT IN (SELECT id FROM doodles WHERE couple_id = ? ORDER BY created_at DESC LIMIT 8) AND id NOT IN (SELECT doodle_id FROM favorite_doodles WHERE couple_id = ?)"
+          ).bind(me.couple_id, me.couple_id, me.couple_id)
         ]);
 
         return json({ id, createdAt: now });
@@ -790,13 +825,36 @@ export default {
         return json({ ok: true });
       }
 
-      // 20) Fotoğraf / Sesli Not favori aç/kapat
+      // 20) Fotoğraf / Sesli Not / Çizim favori aç/kapat
       if (path === "/favorites/toggle" && request.method === "POST") {
         const body = await request.json();
         const itemType = String(body.itemType || "").toUpperCase();
         const itemId = String(body.itemId || "").trim();
-        if ((itemType !== "PHOTO" && itemType !== "VOICE") || !itemId) {
+        if ((itemType !== "PHOTO" && itemType !== "VOICE" && itemType !== "DOODLE") || !itemId) {
           return json({ error: "Geçersiz favori isteği." }, 400);
+        }
+
+        if (itemType === "DOODLE") {
+          const exists = await env.DB.prepare(
+            "SELECT id FROM doodles WHERE id = ? AND couple_id = ?"
+          ).bind(itemId, me.couple_id).first();
+          if (!exists) return json({ error: "Çizim bulunamadı." }, 404);
+
+          const existingFav = await env.DB.prepare(
+            "SELECT doodle_id FROM favorite_doodles WHERE couple_id = ? AND doodle_id = ?"
+          ).bind(me.couple_id, itemId).first();
+
+          if (existingFav) {
+            await env.DB.prepare(
+              "DELETE FROM favorite_doodles WHERE couple_id = ? AND doodle_id = ?"
+            ).bind(me.couple_id, itemId).run();
+            return json({ itemType, itemId, isFavorite: false });
+          }
+
+          await env.DB.prepare(
+            "INSERT INTO favorite_doodles (couple_id, doodle_id, favorited_by, created_at) VALUES (?, ?, ?, ?)"
+          ).bind(me.couple_id, itemId, me.device_token, now).run();
+          return json({ itemType, itemId, isFavorite: true });
         }
 
         const table = itemType === "PHOTO" ? "daily_photos" : "voice_notes";

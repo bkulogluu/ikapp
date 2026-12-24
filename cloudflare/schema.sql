@@ -179,3 +179,15 @@ CREATE TABLE IF NOT EXISTS touch_presence (
 );
 
 CREATE INDEX IF NOT EXISTS idx_touch_presence_couple ON touch_presence(couple_id, updated_at DESC);
+
+-- Favori çizimler (çift ortak favorileri — otomatik temizlemeden korunur)
+CREATE TABLE IF NOT EXISTS favorite_doodles (
+    couple_id TEXT NOT NULL,
+    doodle_id TEXT NOT NULL,
+    favorited_by TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (couple_id, doodle_id),
+    FOREIGN KEY (couple_id) REFERENCES couples(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_favorite_doodles_couple ON favorite_doodles(couple_id, created_at DESC);

@@ -54,9 +54,11 @@ fun MomentsHubScreen(
     partnerName: String,
     isRemoteMode: Boolean,
     latestDoodle: DoodleItem?,
+    doodles: List<DoodleItem>,
     dailyPhotos: List<DailyPhotoItem>,
     voiceNotes: List<VoiceNoteItem>,
     onSendDoodle: suspend (imageBase64: String, note: String) -> RepoResult<Unit>,
+    onToggleDoodleFavorite: suspend (doodleId: String) -> RepoResult<Boolean>,
     onSimulatePartnerDoodle: () -> Unit,
     onUploadDailyPhoto: suspend (imageBase64: String, caption: String) -> RepoResult<Unit>,
     onTogglePhotoFavorite: suspend (photoId: String) -> RepoResult<Boolean>,
@@ -70,11 +72,11 @@ fun MomentsHubScreen(
 ) {
     var showFavoritesOnly by remember { mutableStateOf(false) }
 
-    val supportsFavorites = selectedTab == MomentsSubTab.PHOTO || selectedTab == MomentsSubTab.VOICE
+    val supportsFavorites = true
     val activeFavoriteCount = when (selectedTab) {
+        MomentsSubTab.DOODLE -> doodles.count { it.isFavorite }
         MomentsSubTab.PHOTO -> dailyPhotos.count { it.isFavorite }
         MomentsSubTab.VOICE -> voiceNotes.count { it.isFavorite }
-        MomentsSubTab.DOODLE -> 0
     }
 
     Column(
@@ -179,7 +181,10 @@ fun MomentsHubScreen(
                 partnerName = partnerName,
                 isRemoteMode = isRemoteMode,
                 latestDoodle = latestDoodle,
+                doodles = doodles,
+                showFavoritesOnly = showFavoritesOnly,
                 onSendDoodle = onSendDoodle,
+                onToggleFavorite = onToggleDoodleFavorite,
                 onSimulatePartnerDoodle = onSimulatePartnerDoodle,
                 modifier = Modifier.weight(1f)
             )

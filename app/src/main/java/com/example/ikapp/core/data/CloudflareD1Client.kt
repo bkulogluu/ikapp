@@ -56,7 +56,8 @@ data class D1DoodleDto(
     val isMine: Boolean,
     val imageBase64: String,
     val note: String,
-    val createdAt: Long
+    val createdAt: Long,
+    val isFavorite: Boolean = false
 )
 
 data class D1NudgeDto(
@@ -117,6 +118,8 @@ data class D1CoupleStateDto(
     val todayQuestion: D1QuestionDto,
     val questionHistory: List<D1HistoryDto>,
     val latestDoodleMeta: D1DoodleMetaDto? = null,
+    val doodlesLatestAt: Long = 0L,
+    val favoriteDoodleIds: Set<String> = emptySet(),
     val latestNudge: D1NudgeDto? = null,
     val todayNudgeCount: Int = 0,
     val photosLatestAt: Long = 0L,
@@ -403,11 +406,41 @@ class CloudflareD1Client {
                             isMine = o.optBoolean("isMine", false),
                             imageBase64 = o.getString("imageBase64"),
                             note = o.optString("note", ""),
-                            createdAt = o.optLong("createdAt", System.currentTimeMillis())
+                            createdAt = o.optLong("createdAt", System.currentTimeMillis()),
+                            isFavorite = o.optBoolean("isFavorite", false)
                         )
                     )
                 }
             }.getOrElse { RepoResult.Error("Çizim alınamadı.") }
+        }
+    }
+
+    suspend fun fetchDoodles(
+        baseUrl: String,
+        token: String
+    ): RepoResult<List<D1DoodleDto>> = withContext(Dispatchers.IO) {
+        when (val res = request("GET", "$baseUrl/doodles", token = token, body = null)) {
+            is RepoResult.Error -> res
+            is RepoResult.Success -> runCatching {
+                val arr = res.data.optJSONArray("doodles") ?: JSONArray()
+                val list = buildList {
+                    for (i in 0 until arr.length()) {
+                        val o = arr.getJSONObject(i)
+                        add(
+                            D1DoodleDto(
+                                id = o.getString("id"),
+                                senderName = o.optString("senderName", "Eşin"),
+                                isMine = o.optBoolean("isMine", false),
+                                imageBase64 = o.getString("imageBase64"),
+                                note = o.optString("note", ""),
+                                createdAt = o.optLong("createdAt", 0L),
+                                isFavorite = o.optBoolean("isFavorite", false)
+                            )
+                        )
+                    }
+                }
+                RepoResult.Success(list)
+            }.getOrElse { RepoResult.Error("Çizimler alınamadı.") }
         }
     }
 
@@ -792,6 +825,13 @@ object D1JsonParser {
                 if (id.isNotBlank()) add(id)
             }
         }
+        val favDoodlesArr = obj.optJSONArray("favoriteDoodleIds") ?: JSONArray()
+        val favDoodleIds = buildSet {
+            for (i in 0 until favDoodlesArr.length()) {
+                val id = favDoodlesArr.optString(i)
+                if (id.isNotBlank()) add(id)
+            }
+        }
 
         return D1CoupleStateDto(
             coupleId = cObj.getString("id"),
@@ -814,6 +854,8 @@ object D1JsonParser {
                     createdAt = it.optLong("createdAt", 0L)
                 )
             },
+            doodlesLatestAt = obj.optLong("doodlesLatestAt", doodleMetaObj?.optLong("createdAt", 0L) ?: 0L),
+            favoriteDoodleIds = favDoodleIds,
             latestNudge = nudgeObj?.let { parseNudge(it) },
             todayNudgeCount = obj.optInt("todayNudgeCount", 0),
             photosLatestAt = obj.optLong("photosLatestAt", 0L),

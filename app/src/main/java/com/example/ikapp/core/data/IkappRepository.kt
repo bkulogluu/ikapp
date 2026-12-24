@@ -102,6 +102,7 @@ interface IkappRepository {
     fun simulatePartnerVoiceNote(lockedForFuture: Boolean)
     suspend fun togglePhotoFavorite(photoId: String): RepoResult<Boolean>
     suspend fun toggleVoiceNoteFavorite(noteId: String): RepoResult<Boolean>
+    suspend fun toggleDoodleFavorite(doodleId: String): RepoResult<Boolean>
     fun setHapticStrength(strength: HapticStrength)
     fun setNudgeCooldownSeconds(seconds: Int)
     fun setLiveSyncEnabled(enabled: Boolean)
@@ -164,7 +165,8 @@ class LocalIkappRepository(
             todayQuestion = todayQuestion,
             questionHistory = history,
             customQuestions = if (couple != null) loadCustomQuestions() else emptyList(),
-            latestDoodle = if (couple != null) loadDoodle() else null,
+            latestDoodle = if (couple != null) loadDoodles().firstOrNull() ?: loadDoodle() else null,
+            doodles = if (couple != null) loadDoodles() else emptyList(),
             latestNudge = if (couple != null) loadLatestNudge() else null,
             todayNudgeCount = if (couple != null) prefs.getInt(KEY_TODAY_NUDGE_COUNT, 0) else 0,
             lastSentNudgeAtMillis = prefs.getLong(KEY_LAST_SENT_NUDGE_AT, 0L),
@@ -817,13 +819,61 @@ class LocalIkappRepository(
             isMine = true,
             imageBase64 = imageBase64,
             note = cleanNote,
-            createdAtMillis = createdAt
+            createdAtMillis = createdAt,
+            isFavorite = false
         )
+        val mergedDoodles = mergeDoodleList(listOf(item) + _state.value.doodles.filterNot { it.id == item.id })
         saveDoodle(item)
+        saveDoodles(mergedDoodles)
         prefs.edit().putLong(KEY_LAST_DOODLE_CREATED_AT, createdAt).apply()
         persistDoodleForWidget(item)
-        updateState { it.copy(latestDoodle = item, syncError = null) }
+        updateState { it.copy(latestDoodle = item, doodles = mergedDoodles, syncError = null) }
         return RepoResult.Success(Unit)
+    }
+
+    override suspend fun toggleDoodleFavorite(doodleId: String): RepoResult<Boolean> {
+        mutationCounter.incrementAndGet()
+        val previous = _state.value.doodles.ifEmpty { listOfNotNull(_state.value.latestDoodle) }
+        val target = previous.firstOrNull { it.id == doodleId }
+            ?: return RepoResult.Error("Çizim bulunamadı.")
+        val optimisticVal = !target.isFavorite
+        val updated = previous.map {
+            if (it.id == doodleId) it.copy(isFavorite = optimisticVal) else it
+        }
+        val updatedLatest = updated.firstOrNull()
+        saveDoodles(updated)
+        updatedLatest?.let { saveDoodle(it) }
+        updateState { it.copy(doodles = updated, latestDoodle = updatedLatest, syncError = null) }
+
+        val baseUrl = _state.value.apiBaseUrl
+        val token = _state.value.currentUser?.deviceToken.orEmpty()
+        if (baseUrl.isNotBlank() && token.isNotBlank()) {
+            return when (val res = d1Client.toggleFavorite(baseUrl, token, "DOODLE", doodleId)) {
+                is RepoResult.Error -> {
+                    saveDoodles(previous)
+                    previous.firstOrNull()?.let { saveDoodle(it) }
+                    updateState {
+                        it.copy(
+                            doodles = previous,
+                            latestDoodle = previous.firstOrNull(),
+                            syncError = res.message
+                        )
+                    }
+                    res
+                }
+                is RepoResult.Success -> {
+                    val synced = _state.value.doodles.map {
+                        if (it.id == doodleId) it.copy(isFavorite = res.data) else it
+                    }
+                    val syncedLatest = synced.firstOrNull()
+                    saveDoodles(synced)
+                    syncedLatest?.let { saveDoodle(it) }
+                    updateState { it.copy(doodles = synced, latestDoodle = syncedLatest) }
+                    res
+                }
+            }
+        }
+        return RepoResult.Success(optimisticVal)
     }
 
     override fun simulatePartnerDoodle() {
@@ -835,12 +885,15 @@ class LocalIkappRepository(
             isMine = false,
             imageBase64 = MediaHelper.createSampleHeartDoodleBase64(),
             note = "Bugün çok aklımdasın ♡",
-            createdAtMillis = now
+            createdAtMillis = now,
+            isFavorite = false
         )
+        val mergedDoodles = mergeDoodleList(listOf(item) + _state.value.doodles)
         saveDoodle(item)
+        saveDoodles(mergedDoodles)
         prefs.edit().putLong(KEY_LAST_DOODLE_CREATED_AT, now).apply()
         persistDoodleForWidget(item)
-        updateState { it.copy(latestDoodle = item) }
+        updateState { it.copy(latestDoodle = item, doodles = mergedDoodles) }
         HapticAndNotificationHelper.showPartnerNotification(
             context = context,
             id = 301,
@@ -1459,29 +1512,48 @@ class LocalIkappRepository(
         }
 
         // ---- Faz 2 Delta Senkron ----
-        var latestDoodle = _state.value.latestDoodle
+        var doodles = _state.value.doodles.ifEmpty { listOfNotNull(_state.value.latestDoodle) }
+        var latestDoodle = doodles.firstOrNull()
         val lastDoodleTs = prefs.getLong(KEY_LAST_DOODLE_CREATED_AT, 0L)
         val metaDoodle = dto.latestDoodleMeta
-        if (couple != null && metaDoodle != null && metaDoodle.createdAt > lastDoodleTs && baseUrl.isNotBlank()) {
-            when (val doodleRes = d1Client.fetchLatestDoodle(baseUrl, token)) {
+        val hasMissingFavDoodle = dto.favoriteDoodleIds.any { favId -> doodles.none { it.id == favId } }
+        val shouldFetchDoodles = couple != null && baseUrl.isNotBlank() && (
+            (metaDoodle != null && (metaDoodle.createdAt > lastDoodleTs || doodles.isEmpty())) ||
+                hasMissingFavDoodle
+            )
+        if (shouldFetchDoodles) {
+            when (val doodlesRes = d1Client.fetchDoodles(baseUrl, token)) {
                 is RepoResult.Success -> {
-                    val d = doodleRes.data
-                    if (d != null) {
-                        val item = DoodleItem(
+                    doodles = doodlesRes.data.map { d ->
+                        DoodleItem(
                             id = d.id,
                             senderName = d.senderName,
                             isMine = d.isMine,
                             imageBase64 = d.imageBase64,
                             note = d.note,
-                            createdAtMillis = d.createdAt
+                            createdAtMillis = d.createdAt,
+                            isFavorite = d.isFavorite || dto.favoriteDoodleIds.contains(d.id)
                         )
-                        latestDoodle = item
-                        saveDoodle(item)
-                        prefs.edit().putLong(KEY_LAST_DOODLE_CREATED_AT, d.createdAt).apply()
-                        persistDoodleForWidget(item)
+                    }.sortedByDescending { it.createdAtMillis }
+                    latestDoodle = doodles.firstOrNull()
+                    saveDoodles(doodles)
+                    latestDoodle?.let {
+                        saveDoodle(it)
+                        prefs.edit().putLong(KEY_LAST_DOODLE_CREATED_AT, it.createdAtMillis).apply()
+                        persistDoodleForWidget(it)
                     }
                 }
                 is RepoResult.Error -> Unit
+            }
+        } else if (couple != null && doodles.isNotEmpty()) {
+            val syncedDoodles = doodles.map { d ->
+                d.copy(isFavorite = dto.favoriteDoodleIds.contains(d.id))
+            }
+            if (syncedDoodles != doodles) {
+                doodles = syncedDoodles
+                latestDoodle = doodles.firstOrNull()
+                saveDoodles(doodles)
+                latestDoodle?.let { saveDoodle(it) }
             }
         }
 
@@ -1639,6 +1711,7 @@ class LocalIkappRepository(
                 questionHistory = history,
                 customQuestions = if (couple != null) customQuestions else emptyList(),
                 latestDoodle = if (couple != null) latestDoodle else null,
+                doodles = if (couple != null) doodles else emptyList(),
                 latestNudge = if (couple != null) latestNudge else null,
                 todayNudgeCount = dto.todayNudgeCount,
                 dailyPhotos = if (couple != null) photos else emptyList(),
@@ -2068,6 +2141,13 @@ class LocalIkappRepository(
         IkappDoodleWidgetProvider.notifyAllWidgets(context)
     }
 
+    private fun mergeDoodleList(raw: List<DoodleItem>): List<DoodleItem> {
+        val sorted = raw.distinctBy { it.id }.sortedByDescending { it.createdAtMillis }
+        val recent = sorted.take(10)
+        val extraFavs = sorted.drop(10).filter { it.isFavorite }
+        return (recent + extraFavs).take(24)
+    }
+
     private fun saveDoodle(item: DoodleItem) {
         val obj = JSONObject().apply {
             put("id", item.id)
@@ -2076,6 +2156,7 @@ class LocalIkappRepository(
             put("imageBase64", item.imageBase64)
             put("note", item.note)
             put("createdAtMillis", item.createdAtMillis)
+            put("isFavorite", item.isFavorite)
         }
         prefs.edit().putString(KEY_DOODLE, obj.toString()).apply()
     }
@@ -2090,9 +2171,50 @@ class LocalIkappRepository(
                 isMine = o.optBoolean("isMine", false),
                 imageBase64 = o.getString("imageBase64"),
                 note = o.optString("note", ""),
-                createdAtMillis = o.optLong("createdAtMillis", 0L)
+                createdAtMillis = o.optLong("createdAtMillis", 0L),
+                isFavorite = o.optBoolean("isFavorite", false)
             )
         }.getOrNull()
+    }
+
+    private fun saveDoodles(items: List<DoodleItem>) {
+        val arr = JSONArray()
+        items.forEach { item ->
+            arr.put(JSONObject().apply {
+                put("id", item.id)
+                put("senderName", item.senderName)
+                put("isMine", item.isMine)
+                put("imageBase64", item.imageBase64)
+                put("note", item.note)
+                put("createdAtMillis", item.createdAtMillis)
+                put("isFavorite", item.isFavorite)
+            })
+        }
+        prefs.edit().putString(KEY_DOODLES, arr.toString()).apply()
+    }
+
+    private fun loadDoodles(): List<DoodleItem> {
+        val raw = prefs.getString(KEY_DOODLES, null)
+        if (raw.isNullOrBlank()) return listOfNotNull(loadDoodle())
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    add(
+                        DoodleItem(
+                            id = o.getString("id"),
+                            senderName = o.optString("senderName", "Eşin"),
+                            isMine = o.optBoolean("isMine", false),
+                            imageBase64 = o.getString("imageBase64"),
+                            note = o.optString("note", ""),
+                            createdAtMillis = o.optLong("createdAtMillis", 0L),
+                            isFavorite = o.optBoolean("isFavorite", false)
+                        )
+                    )
+                }
+            }
+        }.getOrDefault(listOfNotNull(loadDoodle()))
     }
 
     private fun saveLatestNudge(nudge: NudgeItem) {
@@ -2314,6 +2436,7 @@ class LocalIkappRepository(
         private const val KEY_TODAY_MY_ANSWER = "today_my_answer"
         private const val KEY_TODAY_PARTNER_ANSWER = "today_partner_answer"
         private const val KEY_DOODLE = "p2_doodle_json"
+        private const val KEY_DOODLES = "p2_doodles_json"
         private const val KEY_LAST_DOODLE_CREATED_AT = "p2_last_doodle_ts"
         private const val KEY_LATEST_NUDGE = "p2_latest_nudge_json"
         private const val KEY_LAST_NOTIFIED_NUDGE_ID = "p2_last_nudge_id"

@@ -11,6 +11,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.rememberTransformableState
+import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -54,12 +56,15 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -113,7 +118,10 @@ fun DoodleTabContent(
     partnerName: String,
     isRemoteMode: Boolean,
     latestDoodle: DoodleItem?,
+    doodles: List<DoodleItem>,
+    showFavoritesOnly: Boolean,
     onSendDoodle: suspend (imageBase64: String, note: String) -> RepoResult<Unit>,
+    onToggleFavorite: suspend (doodleId: String) -> RepoResult<Boolean>,
     onSimulatePartnerDoodle: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -126,6 +134,7 @@ fun DoodleTabContent(
     var isEraser by remember { mutableStateOf(false) }
     var normalizedWidth by remember { mutableFloatStateOf(0.024f) }
     var isFullscreen by remember { mutableStateOf(false) }
+    var previewDoodleId by remember { mutableStateOf<String?>(null) }
     var note by remember { mutableStateOf("") }
     var sending by remember { mutableStateOf(false) }
     var statusMsg by remember { mutableStateOf<String?>(null) }
@@ -134,14 +143,23 @@ fun DoodleTabContent(
     var strokeVersion by remember { mutableIntStateOf(0) }
     var viewportRevision by remember { mutableIntStateOf(0) }
 
+    val allDoodles = remember(doodles, latestDoodle) {
+        if (doodles.isNotEmpty()) doodles else listOfNotNull(latestDoodle)
+    }
+    val effectiveLatest = allDoodles.firstOrNull() ?: latestDoodle
+    val favoriteDoodles = remember(allDoodles) { allDoodles.filter { it.isFavorite } }
+    val previewDoodle = remember(previewDoodleId, allDoodles) {
+        previewDoodleId?.let { id -> allDoodles.firstOrNull { it.id == id } }
+    }
+
     LaunchedEffect(isFullscreen) {
         viewportRevision++
     }
 
-    val latestBitmap = remember(latestDoodle?.id, latestDoodle?.createdAtMillis) {
-        latestDoodle?.let { MediaHelper.decodeBase64ToBitmap(it.imageBase64) }
+    val latestBitmap = remember(effectiveLatest?.id, effectiveLatest?.createdAtMillis) {
+        effectiveLatest?.let { MediaHelper.decodeBase64ToBitmap(it.imageBase64) }
     }
-    val timeFormatter = remember { SimpleDateFormat("HH:mm", Locale.forLanguageTag("tr-TR")) }
+    val timeFormatter = remember { SimpleDateFormat("dd MMM • HH:mm", Locale.forLanguageTag("tr-TR")) }
 
     val sendAction: () -> Unit = {
         sending = true
@@ -183,6 +201,47 @@ fun DoodleTabContent(
             .padding(bottom = 110.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        // Favori filtresi aktifken yalnızca favori çizimler galerisi gösterilir
+        if (showFavoritesOnly) {
+            if (favoriteDoodles.isEmpty()) {
+                GlassCard(cornerRadius = 26.dp, modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 22.dp, horizontal = 10.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = IkappIcons.HeartOutline,
+                            contentDescription = null,
+                            tint = PrimaryCoral,
+                            modifier = Modifier.size(34.dp)
+                        )
+                        Text(
+                            text = "Henüz favori çizim yok",
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        Text(
+                            text = "Beğendiğin çizimlerin köşesindeki kalbe dokun; favori çizimler hiç silinmeden burada saklanır ♡",
+                            style = MaterialTheme.typography.bodySmall.copy(color = InkSecondary),
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
+            } else {
+                favoriteDoodles.forEach { item ->
+                    DoodleHistoryFullCard(
+                        item = item,
+                        timeLabel = timeFormatter.format(Date(item.createdAtMillis)),
+                        onOpenPreview = { previewDoodleId = item.id },
+                        onToggleFavorite = {
+                            scope.launch { onToggleFavorite(item.id) }
+                        }
+                    )
+                }
+            }
+        } else {
         // Son çizim kartı (Widget önizlemesi)
         GlassCard(cornerRadius = 26.dp, modifier = Modifier.fillMaxWidth()) {
             Row(
@@ -195,17 +254,17 @@ fun DoodleTabContent(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     CategoryChipBadge(
-                        label = if (latestDoodle == null) {
+                        label = if (effectiveLatest == null) {
                             "Widget Önizleme"
-                        } else if (latestDoodle.isMine) {
+                        } else if (effectiveLatest.isMine) {
                             "Son Gönderdiğin"
                         } else {
-                            "${latestDoodle.senderName} çizdi"
+                            "${effectiveLatest.senderName} çizdi"
                         }
                     )
-                    if (latestDoodle != null) {
+                    if (effectiveLatest != null) {
                         Text(
-                            text = timeFormatter.format(Date(latestDoodle.createdAtMillis)),
+                            text = timeFormatter.format(Date(effectiveLatest.createdAtMillis)),
                             style = MaterialTheme.typography.labelSmall.copy(color = InkSecondary)
                         )
                     }
@@ -245,22 +304,46 @@ fun DoodleTabContent(
                 Spacer(Modifier.height(6.dp))
             }
 
-            if (latestBitmap != null && latestDoodle != null) {
-                Image(
-                    bitmap = latestBitmap.asImageBitmap(),
-                    contentDescription = "Son çizim",
-                    contentScale = ContentScale.Fit,
+            if (latestBitmap != null && effectiveLatest != null) {
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .aspectRatio(4f / 3f)
                         .clip(RoundedCornerShape(20.dp))
                         .background(Color(MediaHelper.DOODLE_BG_COLOR))
                         .border(1.dp, Color(0xFFF0DCE6), RoundedCornerShape(20.dp))
-                )
-                if (latestDoodle.note.isNotBlank()) {
+                        .clickable { previewDoodleId = effectiveLatest.id }
+                ) {
+                    Image(
+                        bitmap = latestBitmap.asImageBitmap(),
+                        contentDescription = "Son çizim",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    Surface(
+                        onClick = { scope.launch { onToggleFavorite(effectiveLatest.id) } },
+                        shape = CircleShape,
+                        color = Color.White.copy(alpha = 0.92f),
+                        shadowElevation = 4.dp,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(10.dp)
+                            .size(38.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = if (effectiveLatest.isFavorite) IkappIcons.Heart else IkappIcons.HeartOutline,
+                                contentDescription = if (effectiveLatest.isFavorite) "Favoriden çıkar" else "Favorile",
+                                tint = PrimaryCoral,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                }
+                if (effectiveLatest.note.isNotBlank()) {
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        text = "“${latestDoodle.note}”",
+                        text = "“${effectiveLatest.note}”",
                         style = MaterialTheme.typography.titleMedium.copy(color = InkPrimary)
                     )
                 }
@@ -453,6 +536,62 @@ fun DoodleTabContent(
                 )
             }
         }
+
+        // Çizim Arşivi (son çizimler ve favoriler — hepsi favorilenebilir & büyütülebilir)
+        if (allDoodles.size > 1 || favoriteDoodles.isNotEmpty()) {
+            GlassCard(cornerRadius = 26.dp, modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Çizim Arşivi",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                    )
+                    CategoryChipBadge(
+                        label = "${favoriteDoodles.size} favori • ${allDoodles.size} çizim"
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    allDoodles.chunked(2).forEach { rowItems ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            rowItems.forEach { item ->
+                                DoodleArchiveTile(
+                                    item = item,
+                                    timeLabel = timeFormatter.format(Date(item.createdAtMillis)),
+                                    onOpenPreview = { previewDoodleId = item.id },
+                                    onToggleFavorite = {
+                                        scope.launch { onToggleFavorite(item.id) }
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            if (rowItems.size == 1) {
+                                Spacer(Modifier.weight(1f))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        } // end if (!showFavoritesOnly)
+    }
+
+    // Tam Ekran Çizim Görüntüleyici (Yakınlaştırma + Favori Kalp Butonu)
+    if (previewDoodle != null) {
+        FullscreenDoodleViewerDialog(
+            item = previewDoodle,
+            timeLabel = timeFormatter.format(Date(previewDoodle.createdAtMillis)),
+            onToggleFavorite = {
+                scope.launch { onToggleFavorite(previewDoodle.id) }
+            },
+            onDismiss = { previewDoodleId = null }
+        )
     }
 
     // Tam Ekran Çizim Modu
@@ -842,4 +981,271 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawWorldStroke(
             join = StrokeJoin.Round
         )
     )
+}
+
+@Composable
+private fun DoodleArchiveTile(
+    item: DoodleItem,
+    timeLabel: String,
+    onOpenPreview: () -> Unit,
+    onToggleFavorite: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val bmp = remember(item.id, item.createdAtMillis) {
+        MediaHelper.decodeBase64ToBitmap(item.imageBase64)
+    }
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(18.dp))
+            .background(Color.White.copy(alpha = 0.85f))
+            .border(1.dp, Color(0xFFF0DCE6), RoundedCornerShape(18.dp))
+            .clickable(onClick = onOpenPreview)
+            .padding(8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(4f / 3f)
+                .clip(RoundedCornerShape(12.dp))
+                .background(Color(MediaHelper.DOODLE_BG_COLOR))
+        ) {
+            if (bmp != null) {
+                Image(
+                    bitmap = bmp.asImageBitmap(),
+                    contentDescription = item.note.ifBlank { "Çizim" },
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+            Surface(
+                onClick = onToggleFavorite,
+                shape = CircleShape,
+                color = Color.White.copy(alpha = 0.92f),
+                shadowElevation = 2.dp,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(6.dp)
+                    .size(30.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = if (item.isFavorite) IkappIcons.Heart else IkappIcons.HeartOutline,
+                        contentDescription = if (item.isFavorite) "Favoriden çıkar" else "Favorile",
+                        tint = PrimaryCoral,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+        }
+        Text(
+            text = if (item.isMine) "Sen" else item.senderName,
+            style = MaterialTheme.typography.labelMedium.copy(
+                color = InkPrimary,
+                fontWeight = FontWeight.Bold
+            ),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = item.note.ifBlank { timeLabel },
+            style = MaterialTheme.typography.labelSmall.copy(color = InkSecondary),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun DoodleHistoryFullCard(
+    item: DoodleItem,
+    timeLabel: String,
+    onOpenPreview: () -> Unit,
+    onToggleFavorite: () -> Unit
+) {
+    val bmp = remember(item.id, item.createdAtMillis) {
+        MediaHelper.decodeBase64ToBitmap(item.imageBase64)
+    }
+    GlassCard(cornerRadius = 24.dp, modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                CategoryChipBadge(
+                    label = if (item.isMine) "Senin Çizimin" else "${item.senderName} çizdi"
+                )
+                Text(
+                    text = timeLabel,
+                    style = MaterialTheme.typography.labelSmall.copy(color = InkSecondary)
+                )
+            }
+            IconButton(
+                onClick = onToggleFavorite,
+                modifier = Modifier.size(34.dp)
+            ) {
+                Icon(
+                    imageVector = if (item.isFavorite) IkappIcons.Heart else IkappIcons.HeartOutline,
+                    contentDescription = if (item.isFavorite) "Favoriden çıkar" else "Favorile",
+                    tint = PrimaryCoral,
+                    modifier = Modifier.size(21.dp)
+                )
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(4f / 3f)
+                .clip(RoundedCornerShape(18.dp))
+                .background(Color(MediaHelper.DOODLE_BG_COLOR))
+                .border(1.dp, Color(0xFFF0DCE6), RoundedCornerShape(18.dp))
+                .clickable(onClick = onOpenPreview)
+        ) {
+            if (bmp != null) {
+                Image(
+                    bitmap = bmp.asImageBitmap(),
+                    contentDescription = item.note.ifBlank { "Favori çizim" },
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+        }
+        if (item.note.isNotBlank()) {
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = "“${item.note}”",
+                style = MaterialTheme.typography.titleMedium.copy(color = InkPrimary)
+            )
+        }
+    }
+}
+
+@Composable
+private fun FullscreenDoodleViewerDialog(
+    item: DoodleItem,
+    timeLabel: String,
+    onToggleFavorite: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val bmp = remember(item.id, item.createdAtMillis) {
+        MediaHelper.decodeBase64ToBitmap(item.imageBase64)
+    }
+    var scale by remember { mutableFloatStateOf(1f) }
+    var offset by remember { mutableStateOf(Offset.Zero) }
+    val transformState = rememberTransformableState { zoomChange, panChange, _ ->
+        val nextScale = (scale * zoomChange).coerceIn(1f, 4f)
+        scale = nextScale
+        offset = if (nextScale <= 1.02f) Offset.Zero else offset + panChange
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color(0xF018121E))
+                .statusBarsPadding()
+                .navigationBarsPadding()
+        ) {
+            if (bmp != null) {
+                Image(
+                    bitmap = bmp.asImageBitmap(),
+                    contentDescription = item.note.ifBlank { "Çizim" },
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(vertical = 84.dp, horizontal = 12.dp)
+                        .graphicsLayer {
+                            scaleX = scale
+                            scaleY = scale
+                            translationX = offset.x
+                            translationY = offset.y
+                        }
+                        .transformable(state = transformState)
+                )
+            }
+
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (item.isMine) "Senin Çizimin" else "${item.senderName} çizdi",
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold
+                        )
+                    )
+                    Text(
+                        text = timeLabel,
+                        style = MaterialTheme.typography.labelSmall.copy(color = Color.White.copy(alpha = 0.78f))
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Surface(
+                        onClick = onToggleFavorite,
+                        shape = CircleShape,
+                        color = Color.White.copy(alpha = 0.18f),
+                        modifier = Modifier.size(40.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = if (item.isFavorite) IkappIcons.Heart else IkappIcons.HeartOutline,
+                                contentDescription = if (item.isFavorite) "Favoriden çıkar" else "Favorile",
+                                tint = PrimaryCoral,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                    Surface(
+                        onClick = onDismiss,
+                        shape = CircleShape,
+                        color = Color.White.copy(alpha = 0.18f),
+                        modifier = Modifier.size(40.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = IkappIcons.Minimize,
+                                contentDescription = "Kapat",
+                                tint = Color.White,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (item.note.isNotBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = Color.White.copy(alpha = 0.14f),
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(horizontal = 20.dp, vertical = 18.dp)
+                ) {
+                    Text(
+                        text = "“${item.note}”",
+                        style = MaterialTheme.typography.bodyMedium.copy(color = Color.White),
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                    )
+                }
+            }
+        }
+    }
 }
