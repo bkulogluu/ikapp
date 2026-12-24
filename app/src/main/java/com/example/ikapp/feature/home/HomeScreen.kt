@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
@@ -75,6 +76,7 @@ import com.example.ikapp.core.designsystem.CategoryChipBadge
 import com.example.ikapp.core.designsystem.CoupleAvatarIllustration
 import com.example.ikapp.core.designsystem.GlassCard
 import com.example.ikapp.core.designsystem.IkappIcons
+import com.example.ikapp.core.designsystem.LocalFoldableMetrics
 import com.example.ikapp.core.designsystem.PillTextField
 import com.example.ikapp.core.designsystem.SettingsCircleButton
 import com.example.ikapp.core.model.CountdownEvent
@@ -152,12 +154,22 @@ fun HomeScreen(
     val sharedTouchState = rememberTouchPadSharedState(partnerTouchHolding)
     var hideBgBanner by remember { mutableStateOf(false) }
 
+    val foldable = LocalFoldableMetrics.current
+    val effectiveCompact = homeCustomization.compactMode || foldable.isCoverScreen || foldable.isCompactHeight
     val themeAccent = Color(homeCustomization.themePreset.accentHex)
     val themeSoft = Color(homeCustomization.themePreset.softHex)
     val themeGradStart = Color(homeCustomization.themePreset.gradientStartHex)
     val themeGradEnd = Color(homeCustomization.themePreset.gradientEndHex)
-    val sectionSpacing = if (homeCustomization.compactMode) 10.dp else 14.dp
-    val cardPadding = if (homeCustomization.compactMode) PaddingValues(14.dp) else PaddingValues(18.dp)
+    val sectionSpacing = when {
+        foldable.isCoverScreen -> 8.dp
+        effectiveCompact -> 10.dp
+        else -> 14.dp
+    }
+    val cardPadding = when {
+        foldable.isCoverScreen -> PaddingValues(12.dp)
+        effectiveCompact -> PaddingValues(14.dp)
+        else -> PaddingValues(18.dp)
+    }
 
     LaunchedEffect(openTouchPadInitially) {
         if (openTouchPadInitially) {
@@ -234,14 +246,22 @@ fun HomeScreen(
     val daysTogether = ((nowMillis - (couple.anniversaryMillis ?: couple.pairedAtMillis)) / 86_400_000L)
         .coerceAtLeast(1L)
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp)
-            .padding(top = 12.dp, bottom = 104.dp),
-        verticalArrangement = Arrangement.spacedBy(sectionSpacing)
+    Box(
+        modifier = modifier.fillMaxSize(),
+        contentAlignment = Alignment.TopCenter
     ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = foldable.maxContentWidth)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = foldable.horizontalPadding)
+                .padding(
+                    top = if (foldable.isCoverScreen) 8.dp else 12.dp,
+                    bottom = foldable.bottomNavClearance
+                ),
+            verticalArrangement = Arrangement.spacedBy(sectionSpacing)
+        ) {
         // Üst başlık
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -434,7 +454,13 @@ fun HomeScreen(
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(if (homeCustomization.compactMode) 68.dp else 80.dp)
+                                    .size(
+                                        when {
+                                            foldable.isCoverScreen -> 56.dp
+                                            effectiveCompact -> 68.dp
+                                            else -> 80.dp
+                                        }
+                                    )
                                     .clip(CircleShape)
                                     .border(3.dp, Color.White, CircleShape)
                             ) {
@@ -462,7 +488,11 @@ fun HomeScreen(
                                 Text(
                                     text = IkappFormatters.formatDistanceKm(distanceKm),
                                     style = MaterialTheme.typography.displaySmall.copy(
-                                        fontSize = if (homeCustomization.compactMode) 27.sp else 31.sp
+                                        fontSize = when {
+                                            foldable.isCoverScreen -> 24.sp
+                                            effectiveCompact -> 27.sp
+                                            else -> 31.sp
+                                        }
                                     )
                                 )
                                 Spacer(Modifier.height(2.dp))
@@ -473,7 +503,7 @@ fun HomeScreen(
                             }
                         }
 
-                        Spacer(Modifier.height(if (homeCustomization.compactMode) 10.dp else 14.dp))
+                        Spacer(Modifier.height(if (effectiveCompact) 10.dp else 14.dp))
 
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -736,7 +766,7 @@ fun HomeScreen(
                                 )
                             )
                     ) {
-                        Column(modifier = Modifier.padding(if (homeCustomization.compactMode) 16.dp else 20.dp)) {
+                        Column(modifier = Modifier.padding(if (effectiveCompact) 14.dp else 20.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -763,18 +793,18 @@ fun HomeScreen(
                                 )
                             }
 
-                            Spacer(Modifier.height(if (homeCustomization.compactMode) 10.dp else 14.dp))
+                            Spacer(Modifier.height(if (effectiveCompact) 10.dp else 14.dp))
 
                             if (primaryEvent != null) {
                                 val b = IkappFormatters.formatCountdownBreakdown(primaryEvent.targetAtMillis, nowMillis)
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(if (effectiveCompact) 6.dp else 8.dp)
                                 ) {
-                                    CountdownTile(value = b.days.toString(), label = "Gün", modifier = Modifier.weight(1f))
-                                    CountdownTile(value = "%02d".format(b.hours), label = "Saat", modifier = Modifier.weight(1f))
-                                    CountdownTile(value = "%02d".format(b.minutes), label = "Dk", modifier = Modifier.weight(1f))
-                                    CountdownTile(value = "%02d".format(b.seconds), label = "Sn", modifier = Modifier.weight(1f))
+                                    CountdownTile(value = b.days.toString(), label = "Gün", compact = effectiveCompact, modifier = Modifier.weight(1f))
+                                    CountdownTile(value = "%02d".format(b.hours), label = "Saat", compact = effectiveCompact, modifier = Modifier.weight(1f))
+                                    CountdownTile(value = "%02d".format(b.minutes), label = "Dk", compact = effectiveCompact, modifier = Modifier.weight(1f))
+                                    CountdownTile(value = "%02d".format(b.seconds), label = "Sn", compact = effectiveCompact, modifier = Modifier.weight(1f))
                                 }
                             } else {
                                 Text(
@@ -848,7 +878,7 @@ fun HomeScreen(
                     HomeDoodleShowcaseCard(
                         latestDoodle = latestDoodle,
                         partnerName = couple.partnerName,
-                        compactMode = homeCustomization.compactMode,
+                        compactMode = effectiveCompact,
                         cardPadding = cardPadding,
                         accentColor = themeAccent,
                         softColor = themeSoft,
@@ -863,7 +893,7 @@ fun HomeScreen(
                     HomeDailyPhotoShowcaseCard(
                         photos = dailyPhotos,
                         partnerName = couple.partnerName,
-                        compactMode = homeCustomization.compactMode,
+                        compactMode = effectiveCompact,
                         cardPadding = cardPadding,
                         accentColor = themeAccent,
                         softColor = themeSoft,
@@ -945,6 +975,7 @@ fun HomeScreen(
                 }
             }
         }
+        }
     }
 
     if (showCustomizeDialog) {
@@ -975,24 +1006,28 @@ fun HomeScreen(
 private fun CountdownTile(
     value: String,
     label: String,
+    compact: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(18.dp))
             .background(Color.White.copy(alpha = 0.22f))
-            .padding(vertical = 10.dp),
+            .padding(vertical = if (compact) 7.dp else 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Text(
             text = value,
+            maxLines = 1,
             style = MaterialTheme.typography.headlineMedium.copy(
                 color = Color.White,
-                fontWeight = FontWeight.ExtraBold
+                fontWeight = FontWeight.ExtraBold,
+                fontSize = if (compact) 20.sp else 24.sp
             )
         )
         Text(
             text = label,
+            maxLines = 1,
             style = MaterialTheme.typography.labelSmall.copy(color = Color.White.copy(alpha = 0.9f))
         )
     }

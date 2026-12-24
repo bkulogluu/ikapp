@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -45,6 +46,7 @@ import com.example.ikapp.core.designsystem.CategoryChipBadge
 import com.example.ikapp.core.designsystem.CoralPillButton
 import com.example.ikapp.core.designsystem.GlassCard
 import com.example.ikapp.core.designsystem.IkappIcons
+import com.example.ikapp.core.designsystem.LocalFoldableMetrics
 import com.example.ikapp.core.designsystem.PillTextField
 import com.example.ikapp.core.designsystem.SettingsCircleButton
 import com.example.ikapp.core.model.CustomQuestionItem
@@ -79,16 +81,28 @@ fun DailyQuestionScreen(
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val foldable = LocalFoldableMetrics.current
     var answerInput by remember { mutableStateOf("") }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var submitting by remember { mutableStateOf(false) }
     var showAddQuestionDialog by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
-    LazyColumn(
+    Box(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 110.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        contentAlignment = Alignment.TopCenter
+    ) {
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .widthIn(max = foldable.maxContentWidth),
+        contentPadding = PaddingValues(
+            start = foldable.horizontalPadding,
+            end = foldable.horizontalPadding,
+            top = if (foldable.isCoverScreen) 8.dp else 12.dp,
+            bottom = foldable.bottomNavClearance
+        ),
+        verticalArrangement = Arrangement.spacedBy(if (foldable.isCoverScreen) 10.dp else 14.dp)
     ) {
         item {
             Row(
@@ -111,7 +125,7 @@ fun DailyQuestionScreen(
                         text = "Soru Sor",
                         leadingIcon = IkappIcons.Plus,
                         height = 42.dp,
-                        contentPadding = PaddingValues(horizontal = 14.dp),
+                        contentPadding = PaddingValues(horizontal = if (foldable.isCompactWidth) 10.dp else 14.dp),
                         onClick = { showAddQuestionDialog = true }
                     )
                     SettingsCircleButton(onClick = onOpenSettings)
@@ -351,6 +365,7 @@ fun DailyQuestionScreen(
                 }
             }
         }
+    }
     }
 
     if (showAddQuestionDialog) {

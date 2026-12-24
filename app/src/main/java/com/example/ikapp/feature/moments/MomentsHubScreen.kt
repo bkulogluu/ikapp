@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -32,6 +33,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.ikapp.core.data.RepoResult
 import com.example.ikapp.core.designsystem.IkappIcons
+import com.example.ikapp.core.designsystem.LocalFoldableMetrics
 import com.example.ikapp.core.designsystem.SettingsCircleButton
 import com.example.ikapp.core.model.DailyPhotoItem
 import com.example.ikapp.core.model.DoodleItem
@@ -72,6 +74,7 @@ fun MomentsHubScreen(
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val foldable = LocalFoldableMetrics.current
     var showFavoritesOnly by remember { mutableStateOf(false) }
 
     val supportsFavorites = true
@@ -81,12 +84,17 @@ fun MomentsHubScreen(
         MomentsSubTab.VOICE -> voiceNotes.count { it.isFavorite }
     }
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(top = 12.dp)
+    Box(
+        modifier = modifier.fillMaxSize(),
+        contentAlignment = Alignment.TopCenter
     ) {
-        Column(modifier = Modifier.padding(horizontal = 20.dp)) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .widthIn(max = foldable.maxContentWidth)
+                .padding(top = if (foldable.isCoverScreen) 8.dp else 12.dp)
+        ) {
+            Column(modifier = Modifier.padding(horizontal = foldable.horizontalPadding)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -221,6 +229,7 @@ fun MomentsHubScreen(
                 onSimulatePartnerVoiceNote = onSimulatePartnerVoiceNote,
                 modifier = Modifier.weight(1f)
             )
+        }
         }
     }
 }

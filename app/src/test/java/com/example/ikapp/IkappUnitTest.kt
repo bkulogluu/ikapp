@@ -9,6 +9,8 @@ import com.example.ikapp.core.data.NudgeCooldownPolicy
 import com.example.ikapp.core.data.PartnerNotificationPolicy
 import com.example.ikapp.core.data.TouchSyncPolicy
 import com.example.ikapp.core.data.VoiceNoteLockPolicy
+import com.example.ikapp.core.designsystem.DevicePostureMode
+import com.example.ikapp.core.designsystem.FoldableLayoutPolicy
 import com.example.ikapp.core.model.DailyPhotoItem
 import com.example.ikapp.core.model.HapticStrength
 import com.example.ikapp.core.model.HomeCustomization
@@ -459,5 +461,14 @@ class IkappUnitTest {
         val singleResult = HomePhotoShowcasePolicy.selectCoupleShowcasePhotos(onlyPartner)
         assertEquals(1, singleResult.size)
         assertEquals("p2", singleResult[0].id)
+    }
+
+    @Test
+    fun foldableLayoutPolicy_classifiesZFlip8CoverFlexAndUnfoldedPostures() {
+        assertEquals(DevicePostureMode.COVER_SCREEN, FoldableLayoutPolicy.classify(320, 340))
+        assertEquals(DevicePostureMode.FLEX_COMPACT, FoldableLayoutPolicy.classify(384, 430))
+        assertEquals(DevicePostureMode.FLEX_COMPACT, FoldableLayoutPolicy.classify(760, 380))
+        assertEquals(DevicePostureMode.TALL_UNFOLDED, FoldableLayoutPolicy.classify(384, 892))
+        assertEquals(DevicePostureMode.STANDARD, FoldableLayoutPolicy.classify(412, 820))
     }
 }

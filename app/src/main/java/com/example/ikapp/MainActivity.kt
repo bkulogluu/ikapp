@@ -20,6 +20,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -28,12 +29,14 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -52,7 +55,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.ikapp.core.data.LocalIkappRepository
 import com.example.ikapp.core.designsystem.IkappIcons
+import com.example.ikapp.core.designsystem.LocalFoldableMetrics
 import com.example.ikapp.core.designsystem.PastelGradientBackground
+import com.example.ikapp.core.designsystem.computeFoldableMetrics
 import com.example.ikapp.core.security.SecurityManager
 import com.example.ikapp.core.sync.PartnerLiveSyncService
 import com.example.ikapp.core.util.HapticAndNotificationHelper
@@ -278,17 +283,25 @@ private fun IkappRoot(
             }
 
             PastelGradientBackground {
-                Box(
+                BoxWithConstraints(
                     modifier = Modifier
                         .fillMaxSize()
                         .statusBarsPadding()
                 ) {
-                    AnimatedContent(
-                        targetState = activeTab,
-                        transitionSpec = { fadeIn() togetherWith fadeOut() },
-                        label = "mainTab",
-                        modifier = Modifier.fillMaxSize()
-                    ) { tab ->
+                    val foldableMetrics = remember(maxWidth, maxHeight) {
+                        computeFoldableMetrics(
+                            widthDp = maxWidth.value.toInt(),
+                            heightDp = maxHeight.value.toInt()
+                        )
+                    }
+                    CompositionLocalProvider(LocalFoldableMetrics provides foldableMetrics) {
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            AnimatedContent(
+                                targetState = activeTab,
+                                transitionSpec = { fadeIn() togetherWith fadeOut() },
+                                label = "mainTab",
+                                modifier = Modifier.fillMaxSize()
+                            ) { tab ->
                         when (tab) {
                             MainTab.HOME -> HomeScreen(
                                 user = user,
@@ -421,14 +434,19 @@ private fun IkappRoot(
                         }
                     }
 
-                    FloatingBottomNavBar(
-                        activeTab = activeTab,
-                        onSelectTab = { activeTab = it },
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .navigationBarsPadding()
-                            .padding(horizontal = 16.dp, vertical = 14.dp)
-                    )
+                            FloatingBottomNavBar(
+                                activeTab = activeTab,
+                                onSelectTab = { activeTab = it },
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .navigationBarsPadding()
+                                    .padding(
+                                        horizontal = if (foldableMetrics.isCompactHeight) 10.dp else 16.dp,
+                                        vertical = if (foldableMetrics.isCompactHeight) 6.dp else 14.dp
+                                    )
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -441,8 +459,11 @@ private fun FloatingBottomNavBar(
     onSelectTab: (MainTab) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val foldable = LocalFoldableMetrics.current
+    val compactNav = foldable.isCoverScreen || foldable.isCompactHeight
     Surface(
         modifier = modifier
+            .widthIn(max = 520.dp)
             .fillMaxWidth()
             .shadow(14.dp, RoundedCornerShape(32.dp), ambientColor = Color(0x28C88EA6)),
         shape = RoundedCornerShape(32.dp),
@@ -452,7 +473,7 @@ private fun FloatingBottomNavBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 6.dp, vertical = 8.dp),
+                .padding(horizontal = 6.dp, vertical = if (compactNav) 5.dp else 8.dp),
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -464,7 +485,7 @@ private fun FloatingBottomNavBar(
                         .clip(RoundedCornerShape(24.dp))
                         .background(if (selected) PrimaryCoralSoft else Color.Transparent)
                         .clickable { onSelectTab(tab) }
-                        .padding(vertical = 8.dp),
+                        .padding(vertical = if (compactNav) 6.dp else 8.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
@@ -474,14 +495,16 @@ private fun FloatingBottomNavBar(
                         tint = if (selected) PrimaryCoral else InkSecondary,
                         modifier = Modifier.size(19.dp)
                     )
-                    Text(
-                        text = tab.label,
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            color = if (selected) PrimaryCoral else InkSecondary,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                        ),
-                        maxLines = 1
-                    )
+                    if (!compactNav) {
+                        Text(
+                            text = tab.label,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                color = if (selected) PrimaryCoral else InkSecondary,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                            ),
+                            maxLines = 1
+                        )
+                    }
                 }
             }
         }

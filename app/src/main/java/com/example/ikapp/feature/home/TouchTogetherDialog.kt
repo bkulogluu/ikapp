@@ -82,6 +82,7 @@ import androidx.compose.ui.unit.sp
 import com.example.ikapp.core.data.RepoResult
 import com.example.ikapp.core.data.TouchSyncPolicy
 import com.example.ikapp.core.designsystem.IkappIcons
+import com.example.ikapp.core.designsystem.LocalFoldableMetrics
 import com.example.ikapp.core.model.TouchSyncState
 import com.example.ikapp.core.util.HapticAndNotificationHelper
 import com.example.ikapp.ui.theme.AccentMint
@@ -391,6 +392,9 @@ fun TouchTogetherDialog(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
+    val foldable = LocalFoldableMetrics.current
+    val outerInset = if (foldable.isCompactHeight) 6.dp else 10.dp
+    val overlayInset = if (foldable.isCompactHeight) 10.dp else 14.dp
 
     // Dairesel yayılma & kapanma animasyonu (0f -> 1f açılış, 1f -> 0f kapanış)
     val revealAnim = remember { Animatable(0f) }
@@ -712,9 +716,9 @@ fun TouchTogetherDialog(
                 )
                 .statusBarsPadding()
                 .navigationBarsPadding()
-                .padding(10.dp)
+                .padding(outerInset)
         ) {
-            val touchSurfaceShape = RoundedCornerShape(28.dp)
+            val touchSurfaceShape = RoundedCornerShape(if (foldable.isCompactHeight) 22.dp else 28.dp)
             // TÜM EKRAN BOYUNCA SERBEST KAYDIRMA YÜZEYİ
             Box(
                 modifier = Modifier
@@ -774,7 +778,7 @@ fun TouchTogetherDialog(
             ) {
                 val minDimPx = minOf(viewportWidthPx, viewportHeightPx).coerceAtLeast(1)
                 val minDimDp = with(density) { minDimPx.toDp() }
-                val cursorBadgeDp = (minDimDp * TouchSyncPolicy.CURSOR_BADGE_RATIO).coerceIn(44.dp, 64.dp)
+                val cursorBadgeDp = (minDimDp * TouchSyncPolicy.CURSOR_BADGE_RATIO).coerceIn(32.dp, 64.dp)
                 val cursorWrapWidthDp = maxOf(cursorBadgeDp, 108.dp)
                 val cursorWrapHalfPx = with(density) { (cursorWrapWidthDp / 2).toPx() }
                 val cursorBadgeHalfPx = with(density) { (cursorBadgeDp / 2).toPx() }
@@ -998,11 +1002,13 @@ fun TouchTogetherDialog(
                             ),
                             textAlign = TextAlign.Center
                         )
-                        Text(
-                            text = "İmleçler son bastığınız yerde kalır ve sensörü aktif durur. Titreşim yalnızca basılı tutarken gerçekleşir.",
-                            style = MaterialTheme.typography.bodySmall.copy(color = InkSecondary),
-                            textAlign = TextAlign.Center
-                        )
+                        if (!foldable.isCompactHeight) {
+                            Text(
+                                text = "İmleçler son bastığınız yerde kalır ve sensörü aktif durur. Titreşim yalnızca basılı tutarken gerçekleşir.",
+                                style = MaterialTheme.typography.bodySmall.copy(color = InkSecondary),
+                                textAlign = TextAlign.Center
+                            )
+                        }
                     }
                 }
 
@@ -1083,7 +1089,7 @@ fun TouchTogetherDialog(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 14.dp),
+                        .padding(horizontal = overlayInset, vertical = overlayInset),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
@@ -1142,7 +1148,7 @@ fun TouchTogetherDialog(
                 Column(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
-                        .padding(horizontal = 14.dp, vertical = 14.dp),
+                        .padding(horizontal = overlayInset, vertical = overlayInset),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
