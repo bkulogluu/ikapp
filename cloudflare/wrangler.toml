@@ -1,0 +1,8 @@
+name = "ikapp-api"
+main = "worker.js"
+compatibility_date = "2025-01-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "ikapp-db"
+database_id = "978d55d8-fbb7-4c6e-ac0d-aa38c05dc726"

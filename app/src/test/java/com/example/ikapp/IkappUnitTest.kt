@@ -1,0 +1,309 @@
+package com.example.ikapp
+
+import com.example.ikapp.core.data.BackendConfig
+import com.example.ikapp.core.data.D1JsonParser
+import com.example.ikapp.core.data.DailyAnswerLockPolicy
+import com.example.ikapp.core.data.NudgeCooldownPolicy
+import com.example.ikapp.core.data.PartnerNotificationPolicy
+import com.example.ikapp.core.data.VoiceNoteLockPolicy
+import com.example.ikapp.core.model.HapticStrength
+import com.example.ikapp.core.security.PinCrypto
+import com.example.ikapp.core.util.DoodleGeometry
+import com.example.ikapp.core.util.DoodleStroke
+import com.example.ikapp.core.util.DoodleStrokePoint
+import com.example.ikapp.core.util.IkappFormatters
+import com.example.ikapp.core.util.MediaHelper
+import java.util.Calendar
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class IkappUnitTest {
+
+    @Test
+    fun distanceBetweenIstanbulAndBerlin_isAccurate() {
+        val km = IkappFormatters.calculateDistanceKm(
+            lat1 = 41.0082,
+            lng1 = 28.9784,
+            lat2 = 52.5200,
+            lng2 = 13.4050
+        )
+        assertTrue("Expected ~1737 km, got $km", km in 1720..1760)
+    }
+
+    @Test
+    fun distanceBetweenSamePoint_isZero() {
+        val km = IkappFormatters.calculateDistanceKm(41.0, 29.0, 41.0, 29.0)
+        assertEquals(0, km)
+    }
+
+    @Test
+    fun timeDifference_sameTimezone_returnsAyniSaat() {
+        val label = IkappFormatters.calculateTimeDifferenceLabel(
+            myTimezoneId = "Europe/Istanbul",
+            partnerTimezoneId = "Europe/Istanbul"
+        )
+        assertEquals("Aynı saat", label)
+    }
+
+    @Test
+    fun countdownBreakdown_futureAndPast() {
+        val now = 1_700_000_000_000L
+        val targetFuture = now + (2 * 86_400_000L) + (5 * 3_600_000L) + (30 * 60_000L) + 15_000L
+        val future = IkappFormatters.formatCountdownBreakdown(targetFuture, now)
+        assertFalse(future.isPast)
+        assertEquals(2L, future.days)
+        assertEquals(5L, future.hours)
+        assertEquals(30L, future.minutes)
+        assertEquals(15L, future.seconds)
+
+        val targetPast = now - (1 * 86_400_000L)
+        val past = IkappFormatters.formatCountdownBreakdown(targetPast, now)
+        assertTrue(past.isPast)
+        assertEquals(1L, past.days)
+    }
+
+    @Test
+    fun pairingCode_generatesPaddedSixDigits() {
+        assertEquals("000042", IkappFormatters.generateSixDigitCode { 42 })
+        assertTrue(IkappFormatters.isValidPairingCode("123456"))
+        assertFalse(IkappFormatters.isValidPairingCode("12345"))
+        assertFalse(IkappFormatters.isValidPairingCode("12a456"))
+    }
+
+    @Test
+    fun dailyAnswerLock_hidesPartnerAnswerUntilBothAnswer() {
+        // 1) Eş cevaplamış, ben henüz yazmadım -> eşin cevabı GİZLİ kalmalı!
+        val locked = DailyAnswerLockPolicy.buildState(
+            questionId = "q1",
+            dateKey = "2026-12-23",
+            questionText = "Soru?",
+            category = "Tanışma",
+            rawMyAnswer = null,
+            rawPartnerAnswer = "Gizli cevap"
+        )
+        assertTrue(locked.partnerHasAnswered)
+        assertFalse(locked.isUnlocked)
+        assertNull(locked.partnerAnswer)
+
+        // 2) Ben cevapladım, eş henüz yazmadı -> kilitli
+        val waiting = DailyAnswerLockPolicy.buildState(
+            questionId = "q1",
+            dateKey = "2026-12-23",
+            questionText = "Soru?",
+            category = "Tanışma",
+            rawMyAnswer = "Benim cevabım",
+            rawPartnerAnswer = "   "
+        )
+        assertFalse(waiting.partnerHasAnswered)
+        assertFalse(waiting.isUnlocked)
+        assertNull(waiting.partnerAnswer)
+
+        // 3) İkimiz de cevapladık -> kilit AÇIK!
+        val unlocked = DailyAnswerLockPolicy.buildState(
+            questionId = "q1",
+            dateKey = "2026-12-23",
+            questionText = "Soru?",
+            category = "Tanışma",
+            rawMyAnswer = "Benim cevabım",
+            rawPartnerAnswer = "Eşimin cevabı"
+        )
+        assertTrue(unlocked.isUnlocked)
+        assertNotNull(unlocked.partnerAnswer)
+        assertEquals("Eşimin cevabı", unlocked.partnerAnswer)
+    }
+
+    @Test
+    fun pinCrypto_hashAndVerifyWithSalt() {
+        val salt = PinCrypto.generateSalt()
+        val hash = PinCrypto.hashPin("4826", salt)
+        assertTrue(PinCrypto.verifyPin("4826", salt, hash))
+        assertFalse(PinCrypto.verifyPin("0000", salt, hash))
+        assertFalse(PinCrypto.verifyPin("4826", PinCrypto.generateSalt(), hash))
+    }
+
+    @Test
+    fun backendConfig_normalizesAndValidatesUrls() {
+        assertEquals("https://ikapp-api.demo.workers.dev", BackendConfig.normalizeBaseUrl("  ikapp-api.demo.workers.dev/  "))
+        assertEquals("https://ikapp-api.demo.workers.dev", BackendConfig.normalizeBaseUrl("https://ikapp-api.demo.workers.dev///"))
+        assertTrue(BackendConfig.isValidUrl("https://ikapp-api.demo.workers.dev"))
+        assertFalse(BackendConfig.isValidUrl("   "))
+        assertFalse(BackendConfig.isValidUrl("localhost"))
+    }
+
+    @Test
+    fun d1JsonParser_masksPartnerAnswerWhenNotUnlocked() {
+        val parsedLocked = D1JsonParser.buildQuestionDto(
+            dateKey = "2026-12-23",
+            rawMyAnswer = null,
+            partnerHasAnswered = true,
+            rawPartnerAnswer = "Sızmamalı"
+        )
+        assertFalse(parsedLocked.isUnlocked)
+        assertTrue(parsedLocked.partnerHasAnswered)
+        assertNull(parsedLocked.partnerAnswer)
+
+        val parsedUnlocked = D1JsonParser.buildQuestionDto(
+            dateKey = "2026-12-23",
+            rawMyAnswer = "Benim cevabım",
+            partnerHasAnswered = true,
+            rawPartnerAnswer = "Eşimin cevabı"
+        )
+        assertTrue(parsedUnlocked.isUnlocked)
+        assertEquals("Eşimin cevabı", parsedUnlocked.partnerAnswer)
+    }
+
+    @Test
+    fun nudgeCooldownPolicy_calculatesRemainingSecondsCorrectly() {
+        val now = 1_700_000_020_000L
+        assertEquals(0, NudgeCooldownPolicy.remainingCooldownSeconds(0L, now))
+        assertEquals(0, NudgeCooldownPolicy.remainingCooldownSeconds(now - 15_000L, now))
+        assertEquals(0, NudgeCooldownPolicy.remainingCooldownSeconds(now - 20_000L, now))
+        assertEquals(15, NudgeCooldownPolicy.remainingCooldownSeconds(now, now))
+        assertEquals(10, NudgeCooldownPolicy.remainingCooldownSeconds(now - 5_000L, now))
+        assertEquals(1, NudgeCooldownPolicy.remainingCooldownSeconds(now - 14_500L, now))
+    }
+
+    @Test
+    fun voiceNoteLockPolicy_enforcesServerAndClientTimeLock() {
+        val now = 1_700_000_000_000L
+        val futureUnlock = now + (2 * 3_600_000L) + (15 * 60_000L)
+        val pastUnlock = now - 60_000L
+
+        assertFalse(VoiceNoteLockPolicy.isUnlocked(isMine = false, unlockAtMillis = futureUnlock, nowMillis = now))
+        assertTrue(VoiceNoteLockPolicy.isUnlocked(isMine = false, unlockAtMillis = pastUnlock, nowMillis = now))
+        assertTrue(VoiceNoteLockPolicy.isUnlocked(isMine = true, unlockAtMillis = futureUnlock, nowMillis = now))
+        assertEquals("Açıldı", VoiceNoteLockPolicy.remainingLockLabel(pastUnlock, now))
+        assertEquals("2 sa 15 dk sonra açılacak", VoiceNoteLockPolicy.remainingLockLabel(futureUnlock, now))
+    }
+
+    @Test
+    fun voiceNoteLockPolicy_nextOccurrenceMovesToTomorrowIfPassed() {
+        val cal = Calendar.getInstance().apply {
+            set(2026, Calendar.DECEMBER, 23, 21, 0, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        val now = cal.timeInMillis
+
+        val morning = VoiceNoteLockPolicy.nextOccurrenceMillis(8, 0, now)
+        val morningCal = Calendar.getInstance().apply { timeInMillis = morning }
+        assertEquals(24, morningCal.get(Calendar.DAY_OF_MONTH))
+        assertEquals(8, morningCal.get(Calendar.HOUR_OF_DAY))
+        assertEquals(0, morningCal.get(Calendar.MINUTE))
+
+        val tonight = VoiceNoteLockPolicy.nextOccurrenceMillis(23, 0, now)
+        val tonightCal = Calendar.getInstance().apply { timeInMillis = tonight }
+        assertEquals(23, tonightCal.get(Calendar.DAY_OF_MONTH))
+        assertEquals(23, tonightCal.get(Calendar.HOUR_OF_DAY))
+        assertEquals(0, tonightCal.get(Calendar.MINUTE))
+    }
+
+    @Test
+    fun doodleGeometry_autoFitsFullscreenStrokesIntoInlineAndRestores() {
+        // 1) Boş çizim varsayılan ortalanmış 1x görünüm döner
+        val emptyInline = DoodleGeometry.computeAutoFitViewport(960f, 720f, emptyList())
+        assertEquals(720f, emptyInline.scale, 0.01f)
+        assertEquals(0f, emptyInline.centerX, 0.001f)
+        assertEquals(0f, emptyInline.centerY, 0.001f)
+
+        // 2) screenToWorld <-> worldToScreen gidiş-dönüş doğruluğu
+        val worldPt = DoodleGeometry.screenToWorld(250f, 180f, emptyInline)
+        val (backX, backY) = DoodleGeometry.worldToScreen(worldPt, emptyInline)
+        assertEquals(250f, backX, 0.01f)
+        assertEquals(180f, backY, 0.01f)
+
+        // 3) Tam ekranda (960 x 1450) üst-alt uçlara çizilen şekil küçültülünce (960 x 720) oran bozulmadan sığar
+        val fullVp = DoodleGeometry.computeAutoFitViewport(960f, 1450f, emptyList())
+        assertEquals(960f, fullVp.scale, 0.01f)
+
+        val topPt = DoodleGeometry.screenToWorld(480f, 40f, fullVp)
+        val bottomPt = DoodleGeometry.screenToWorld(480f, 1410f, fullVp)
+        val rightPt = DoodleGeometry.screenToWorld(680f, 725f, fullVp)
+        val tallStroke = DoodleStroke(
+            points = listOf(topPt, bottomPt, rightPt),
+            colorArgb = 0xFFEF7479.toInt(),
+            strokeWidth = 0.024f
+        )
+
+        val fittedInline = DoodleGeometry.computeAutoFitViewport(960f, 720f, listOf(tallStroke))
+        assertTrue("Inline viewport should scale down, got ${fittedInline.scale}", fittedInline.scale < 720f)
+        tallStroke.points.forEach { pt ->
+            val (sx, sy) = DoodleGeometry.worldToScreen(pt, fittedInline)
+            assertTrue("sx=$sx out of bounds", sx in 0f..960f)
+            assertTrue("sy=$sy out of bounds", sy in 0f..720f)
+        }
+        val (sTopX, sTopY) = DoodleGeometry.worldToScreen(topPt, fittedInline)
+        val (sBotX, sBotY) = DoodleGeometry.worldToScreen(bottomPt, fittedInline)
+        val (sRightX, sRightY) = DoodleGeometry.worldToScreen(rightPt, fittedInline)
+        val screenDy = sBotY - sTopY
+        val screenDx = sRightX - sTopX
+        val worldDy = bottomPt.y - topPt.y
+        val worldDx = rightPt.x - topPt.x
+        assertEquals(screenDx / screenDy, worldDx / worldDy, 0.001f)
+        assertEquals(sTopX, sBotX, 0.01f)
+        assertEquals((sTopY + sBotY) / 2f, sRightY, 0.01f)
+
+        // 4) Tekrar tam ekrana dönünce kümülatif küçülme olmadan birebir 1x ölçek geri gelir
+        val restoredFull = DoodleGeometry.computeAutoFitViewport(960f, 1450f, listOf(tallStroke))
+        assertEquals(960f, restoredFull.scale, 0.01f)
+        assertEquals(0f, restoredFull.centerX, 0.001f)
+        assertEquals(0f, restoredFull.centerY, 0.001f)
+
+        // 5) Silgi vuruşları oto ölçek sınır kutusunu bozmamalı
+        val eraserStroke = DoodleStroke(
+            points = listOf(DoodleStrokePoint(5f, 5f), DoodleStrokePoint(-5f, -5f)),
+            colorArgb = MediaHelper.DOODLE_BG_COLOR,
+            strokeWidth = 0.045f
+        )
+        val ignoringEraser = DoodleGeometry.computeAutoFitViewport(960f, 1450f, listOf(tallStroke, eraserStroke))
+        assertEquals(960f, ignoringEraser.scale, 0.01f)
+        assertEquals(0f, ignoringEraser.centerX, 0.001f)
+        assertEquals(0f, ignoringEraser.centerY, 0.001f)
+    }
+
+    @Test
+    fun customCooldownSeconds_andHapticStrengthSettings() {
+        val now = 1_700_000_020_000L
+        assertEquals(3, NudgeCooldownPolicy.remainingCooldownSeconds(now, now, cooldownMs = 3_000L))
+        assertEquals(1, NudgeCooldownPolicy.remainingCooldownSeconds(now - 2_200L, now, cooldownMs = 3_000L))
+        assertEquals(0, NudgeCooldownPolicy.remainingCooldownSeconds(now - 3_000L, now, cooldownMs = 3_000L))
+        assertEquals(5, NudgeCooldownPolicy.remainingCooldownSeconds(now, now, cooldownMs = 5_000L))
+        assertEquals(2, NudgeCooldownPolicy.remainingCooldownSeconds(now - 3_500L, now, cooldownMs = 5_000L))
+
+        assertTrue(HapticStrength.LIGHT.amplitudeHigh < HapticStrength.MEDIUM.amplitudeHigh)
+        assertTrue(HapticStrength.MEDIUM.amplitudeHigh < HapticStrength.STRONG.amplitudeHigh)
+        assertTrue(HapticStrength.LIGHT.durationScale < HapticStrength.MEDIUM.durationScale)
+        assertTrue(HapticStrength.MEDIUM.durationScale < HapticStrength.STRONG.durationScale)
+    }
+
+    @Test
+    fun partnerNotificationPolicy_handlesBaselineDedupAndAdaptivePolling() {
+        // 1) Baseline hazır değilken bildirim gönderilmez
+        assertFalse(PartnerNotificationPolicy.shouldNotifyById(false, false, "n1", null))
+        assertFalse(PartnerNotificationPolicy.shouldNotifyByTimestamp(false, false, 100L, 0L))
+
+        // 2) Baseline hazır olduğunda ilk partner olayı da bildirim üretir
+        assertTrue(PartnerNotificationPolicy.shouldNotifyById(true, false, "n1", null))
+        assertTrue(PartnerNotificationPolicy.shouldNotifyByTimestamp(true, false, 100L, 0L))
+
+        // 3) Kendi olaylarımız ve tekrarlanan kimlik/zaman damgaları bastırılır
+        assertFalse(PartnerNotificationPolicy.shouldNotifyById(true, true, "n1", null))
+        assertFalse(PartnerNotificationPolicy.shouldNotifyById(true, false, "n1", "n1"))
+        assertFalse(PartnerNotificationPolicy.shouldNotifyByTimestamp(true, true, 200L, 100L))
+        assertFalse(PartnerNotificationPolicy.shouldNotifyByTimestamp(true, false, 100L, 100L))
+
+        // 4) Benzersiz bildirim kimlikleri >= 4000 ve farklı öğeler için farklı olmalı
+        val idA = PartnerNotificationPolicy.uniqueNotificationId("nudge", "abc")
+        val idB = PartnerNotificationPolicy.uniqueNotificationId("nudge", "def")
+        assertTrue(idA >= 4000)
+        assertTrue(idB >= 4000)
+        assertTrue(idA != idB)
+
+        // 5) Adaptif yoklama aralıkları
+        assertEquals(4_000L, PartnerNotificationPolicy.pollIntervalMillis(true))
+        assertEquals(8_000L, PartnerNotificationPolicy.pollIntervalMillis(false))
+    }
+}
