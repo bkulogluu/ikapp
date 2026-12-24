@@ -342,5 +342,25 @@ class IkappUnitTest {
         assertEquals(0f, TouchSyncPolicy.computeAutoSquareSide(0f, 400f), 0.001f)
         assertEquals(0f, TouchSyncPolicy.computeAutoSquareSide(400f, -10f), 0.001f)
         assertTrue(TouchSyncPolicy.CURSOR_BADGE_RATIO < TouchSyncPolicy.CURSOR_MATCH_DISTANCE)
+
+        // Tam ekran dikdörtgen (1080x2400) görünümde algı dairelerinin yatay/dikey piksel uyumu
+        // Yatay: 0.21 * 1080 <= 0.22 * 1080 -> çakışır
+        assertTrue(
+            TouchSyncPolicy.areCursorsTouchingInViewport(
+                true, 0.40f, 0.50f, true, 0.61f, 0.50f, 1080f, 2400f
+            )
+        )
+        // Dikey: 0.15 * 2400 = 360px > 0.22 * 1080 = 237.6px -> görsel daireler ayrı, titreşim durur!
+        assertFalse(
+            TouchSyncPolicy.areCursorsTouchingInViewport(
+                true, 0.50f, 0.40f, true, 0.50f, 0.55f, 1080f, 2400f
+            )
+        )
+        // Dikey: 0.09 * 2400 = 216px <= 237.6px -> görsel daireler temas eder, titreşim başlar!
+        assertTrue(
+            TouchSyncPolicy.areCursorsTouchingInViewport(
+                true, 0.50f, 0.45f, true, 0.50f, 0.54f, 1080f, 2400f
+            )
+        )
     }
 }

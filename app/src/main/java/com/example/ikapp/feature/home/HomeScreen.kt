@@ -48,6 +48,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -123,6 +124,7 @@ fun HomeScreen(
     var nudgeStatus by remember { mutableStateOf<String?>(null) }
     var nudgeIsError by remember { mutableStateOf(false) }
     var showTouchPad by remember { mutableStateOf(false) }
+    var touchRevealOrigin by remember { mutableStateOf<Offset?>(null) }
     val sharedTouchState = rememberTouchPadSharedState(partnerTouchHolding)
     var hideBgBanner by remember { mutableStateOf(false) }
 
@@ -612,7 +614,7 @@ fun HomeScreen(
             }
         }
 
-        // Kare Eş Zamanlı Parmak İzi Dokunma Alanı (İstenildiğinde Tam Ekran Büyütülebilir)
+        // Gizli Dokunuş — Minimal Easter-Egg Tılsımı (Dokununca Tüm Ekrana Yayılır)
         TouchTogetherHomeCard(
             myName = user.displayName,
             partnerName = couple.partnerName,
@@ -621,7 +623,10 @@ fun HomeScreen(
             isActive = !showTouchPad,
             onSyncTouch = onSyncTouch,
             onPollTouch = onPollTouch,
-            onExpand = { showTouchPad = true },
+            onExpand = { origin ->
+                touchRevealOrigin = origin
+                showTouchPad = true
+            },
             sharedState = sharedTouchState
         )
 
@@ -782,6 +787,7 @@ fun HomeScreen(
             onSyncTouch = onSyncTouch,
             onPollTouch = onPollTouch,
             onDismiss = { showTouchPad = false },
+            revealOrigin = touchRevealOrigin,
             sharedState = sharedTouchState
         )
     }

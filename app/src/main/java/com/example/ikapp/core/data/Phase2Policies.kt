@@ -157,4 +157,29 @@ object TouchSyncPolicy {
         if (!myHolding || !partnerHolding) return false
         return cursorDistance(myX, myY, partnerX, partnerY) <= matchDistance
     }
+
+    /**
+     * Tam ekran dikdörtgen alanlarda (portre/yatay) görsel algı daireleriyle (yarıçap = min(W,H) * 0.11)
+     * her yönde birebir piksel uyumlu çakışma kontrolü yapar.
+     */
+    fun areCursorsTouchingInViewport(
+        myHolding: Boolean,
+        myX: Float,
+        myY: Float,
+        partnerHolding: Boolean,
+        partnerX: Float,
+        partnerY: Float,
+        viewportWidth: Float,
+        viewportHeight: Float,
+        matchDistance: Float = CURSOR_MATCH_DISTANCE
+    ): Boolean {
+        if (!myHolding || !partnerHolding) return false
+        val minDim = minOf(viewportWidth, viewportHeight)
+        if (minDim <= 0f) {
+            return areCursorsTouching(myHolding, myX, myY, partnerHolding, partnerX, partnerY, matchDistance)
+        }
+        val dx = (myX - partnerX) * (viewportWidth / minDim)
+        val dy = (myY - partnerY) * (viewportHeight / minDim)
+        return kotlin.math.sqrt(dx * dx + dy * dy) <= matchDistance
+    }
 }
