@@ -1,5 +1,6 @@
 package com.example.ikapp.core.data
 
+import com.example.ikapp.core.model.DailyPhotoItem
 import com.example.ikapp.core.model.HomeCustomization
 import com.example.ikapp.core.model.HomeSectionType
 import com.example.ikapp.core.model.HomeThemePreset
@@ -282,5 +283,19 @@ object HomeCustomizationPolicy {
         } else {
             candidate
         }
+    }
+}
+
+/**
+ * "Biz" ekranındaki kaydırılabilir fotoğraf kartı için hem kullanıcının hem eşinin
+ * en güncel fotoğrafını (farklı günlerde atılmış olsalar bile) en yeniden eskiye sıralar.
+ */
+object HomePhotoShowcasePolicy {
+    fun selectCoupleShowcasePhotos(photos: List<DailyPhotoItem>): List<DailyPhotoItem> {
+        if (photos.isEmpty()) return emptyList()
+        val sorted = photos.sortedByDescending { it.createdAtMillis }
+        val latestPartner = sorted.firstOrNull { !it.isMine }
+        val latestMine = sorted.firstOrNull { it.isMine }
+        return listOfNotNull(latestPartner, latestMine).sortedByDescending { it.createdAtMillis }
     }
 }

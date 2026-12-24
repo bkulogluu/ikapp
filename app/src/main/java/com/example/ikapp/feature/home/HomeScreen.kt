@@ -28,6 +28,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -58,12 +61,14 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
+import com.example.ikapp.core.data.HomePhotoShowcasePolicy
 import com.example.ikapp.core.data.NudgeCooldownPolicy
 import com.example.ikapp.core.data.RepoResult
 import com.example.ikapp.core.designsystem.CategoryChipBadge
@@ -1198,6 +1203,11 @@ private fun HomeDoodleShowcaseCard(
     }
 }
 
+private sealed interface HomePhotoSlide {
+    data class Photo(val item: DailyPhotoItem) : HomePhotoSlide
+    data class Missing(val isMine: Boolean, val partnerName: String) : HomePhotoSlide
+}
+
 @Composable
 private fun HomeDailyPhotoShowcaseCard(
     photos: List<DailyPhotoItem>,
@@ -1210,16 +1220,24 @@ private fun HomeDailyPhotoShowcaseCard(
     onToggleFavorite: (String) -> Unit
 ) {
     val todayKey = remember { IkappFormatters.formatDateKey() }
-    val todayPhotos = remember(photos, todayKey) { photos.filter { it.dateKey == todayKey } }
-    val displayPhotos = remember(todayPhotos, photos) {
+    val showcasePhotos = remember(photos) {
+        HomePhotoShowcasePolicy.selectCoupleShowcasePhotos(photos)
+    }
+    val slides = remember(showcasePhotos, partnerName) {
         when {
-            todayPhotos.size >= 2 -> todayPhotos.take(2)
-            todayPhotos.isNotEmpty() -> todayPhotos
-            photos.isNotEmpty() -> listOf(photos.first())
-            else -> emptyList()
+            showcasePhotos.isEmpty() -> emptyList()
+            showcasePhotos.size >= 2 -> showcasePhotos.map { HomePhotoSlide.Photo(it) }
+            else -> {
+                val only = showcasePhotos.first()
+                listOf(
+                    HomePhotoSlide.Photo(only),
+                    HomePhotoSlide.Missing(isMine = !only.isMine, partnerName = partnerName)
+                )
+            }
         }
     }
     val timeFormatter = remember { SimpleDateFormat("dd MMM • HH:mm", Locale.forLanguageTag("tr-TR")) }
+    val frameRatio = if (compactMode) 16f / 10f else 4f / 3f
 
     GlassCard(
         cornerRadius = 28.dp,
@@ -1227,39 +1245,28 @@ private fun HomeDailyPhotoShowcaseCard(
         onClick = onOpenPhotos,
         modifier = Modifier.fillMaxWidth()
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
+        if (slides.isEmpty()) {
             Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 CategoryChipBadge(
-                    label = if (todayPhotos.isNotEmpty()) "Günün Karesi" else "Son Fotoğraf",
+                    label = "Günün Karesi",
                     backgroundColor = softColor,
                     contentColor = accentColor
                 )
-                displayPhotos.firstOrNull()?.let { latest ->
-                    Text(
-                        text = timeFormatter.format(Date(latest.createdAtMillis)),
-                        style = MaterialTheme.typography.labelSmall.copy(color = InkSecondary)
+                Text(
+                    text = "Paylaş →",
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        color = accentColor,
+                        fontWeight = FontWeight.Bold
                     )
-                }
-            }
-            Text(
-                text = "Paylaş →",
-                style = MaterialTheme.typography.labelMedium.copy(
-                    color = accentColor,
-                    fontWeight = FontWeight.Bold
                 )
-            )
-        }
+            }
 
-        Spacer(Modifier.height(if (compactMode) 8.dp else 10.dp))
+            Spacer(Modifier.height(if (compactMode) 8.dp else 10.dp))
 
-        if (displayPhotos.isEmpty()) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1281,49 +1288,145 @@ private fun HomeDailyPhotoShowcaseCard(
                     modifier = Modifier.weight(1f)
                 )
             }
-        } else if (displayPhotos.size == 1) {
-            val photo = displayPhotos.first()
-            HomePhotoFrame(
-                photo = photo,
-                aspectRatio = if (compactMode) 16f / 10f else 4f / 3f,
-                accentColor = accentColor,
-                onToggleFavorite = { onToggleFavorite(photo.id) },
-                modifier = Modifier.fillMaxWidth()
-            )
-            if (photo.caption.isNotBlank()) {
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    text = photo.caption,
-                    style = MaterialTheme.typography.bodyMedium.copy(color = InkPrimary),
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
         } else {
+            val pagerState = rememberPagerState(pageCount = { slides.size })
+            val pagerScope = rememberCoroutineScope()
+            val activeSlide = slides.getOrNull(pagerState.currentPage)
+            val activePhoto = (activeSlide as? HomePhotoSlide.Photo)?.item
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                displayPhotos.forEach { photo ->
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        HomePhotoFrame(
-                            photo = photo,
-                            aspectRatio = 1f,
-                            accentColor = accentColor,
-                            onToggleFavorite = { onToggleFavorite(photo.id) },
-                            modifier = Modifier.fillMaxWidth()
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    CategoryChipBadge(
+                        label = if (activePhoto?.dateKey == todayKey) {
+                            "Günün Karesi"
+                        } else if (activePhoto != null) {
+                            "Son Fotoğraf"
+                        } else {
+                            "Günün Karesi"
+                        },
+                        backgroundColor = softColor,
+                        contentColor = accentColor
+                    )
+                    activePhoto?.let { latest ->
+                        Text(
+                            text = timeFormatter.format(Date(latest.createdAtMillis)),
+                            style = MaterialTheme.typography.labelSmall.copy(color = InkSecondary)
                         )
-                        if (photo.caption.isNotBlank()) {
-                            Text(
-                                text = photo.caption,
-                                style = MaterialTheme.typography.labelSmall.copy(color = InkSecondary),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                    }
+                }
+                Text(
+                    text = "Paylaş →",
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        color = accentColor,
+                        fontWeight = FontWeight.Bold
+                    )
+                )
+            }
+
+            Spacer(Modifier.height(if (compactMode) 8.dp else 10.dp))
+
+            HorizontalPager(
+                state = pagerState,
+                pageSpacing = 12.dp,
+                modifier = Modifier.fillMaxWidth()
+            ) { pageIndex ->
+                when (val slide = slides[pageIndex]) {
+                    is HomePhotoSlide.Photo -> {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            HomePhotoFrame(
+                                photo = slide.item,
+                                aspectRatio = frameRatio,
+                                accentColor = accentColor,
+                                onToggleFavorite = { onToggleFavorite(slide.item.id) },
+                                modifier = Modifier.fillMaxWidth()
                             )
+                            if (slide.item.caption.isNotBlank()) {
+                                Spacer(Modifier.height(8.dp))
+                                Text(
+                                    text = slide.item.caption,
+                                    style = MaterialTheme.typography.bodyMedium.copy(color = InkPrimary),
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
+                    }
+
+                    is HomePhotoSlide.Missing -> {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .aspectRatio(frameRatio)
+                                .clip(RoundedCornerShape(20.dp))
+                                .background(SurfacePill)
+                                .border(1.dp, Color(0xFFF0DCE6), RoundedCornerShape(20.dp)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 24.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = IkappIcons.Camera,
+                                    contentDescription = null,
+                                    tint = accentColor,
+                                    modifier = Modifier.size(28.dp)
+                                )
+                                Text(
+                                    text = if (slide.isMine) {
+                                        "Sen henüz fotoğraf paylaşmadın"
+                                    } else {
+                                        "${slide.partnerName} henüz fotoğraf paylaşmadı"
+                                    },
+                                    style = MaterialTheme.typography.titleSmall.copy(
+                                        color = InkPrimary,
+                                        fontWeight = FontWeight.Bold
+                                    ),
+                                    textAlign = TextAlign.Center
+                                )
+                                Text(
+                                    text = if (slide.isMine) {
+                                        "İlk kareni çekmek için dokun 📸"
+                                    } else {
+                                        "Paylaştığında burada görünecek ♡"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall.copy(color = InkSecondary),
+                                    textAlign = TextAlign.Center
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (slides.size > 1) {
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    slides.forEachIndexed { idx, _ ->
+                        val selected = idx == pagerState.currentPage
+                        Box(
+                            modifier = Modifier
+                                .padding(horizontal = 3.dp)
+                                .height(7.dp)
+                                .width(if (selected) 22.dp else 7.dp)
+                                .clip(CircleShape)
+                                .background(if (selected) accentColor else softColor)
+                                .clickable {
+                                    pagerScope.launch { pagerState.animateScrollToPage(idx) }
+                                }
+                        )
                     }
                 }
             }

@@ -4,10 +4,12 @@ import com.example.ikapp.core.data.BackendConfig
 import com.example.ikapp.core.data.D1JsonParser
 import com.example.ikapp.core.data.DailyAnswerLockPolicy
 import com.example.ikapp.core.data.HomeCustomizationPolicy
+import com.example.ikapp.core.data.HomePhotoShowcasePolicy
 import com.example.ikapp.core.data.NudgeCooldownPolicy
 import com.example.ikapp.core.data.PartnerNotificationPolicy
 import com.example.ikapp.core.data.TouchSyncPolicy
 import com.example.ikapp.core.data.VoiceNoteLockPolicy
+import com.example.ikapp.core.model.DailyPhotoItem
 import com.example.ikapp.core.model.HapticStrength
 import com.example.ikapp.core.model.HomeCustomization
 import com.example.ikapp.core.model.HomeSectionType
@@ -423,5 +425,32 @@ class IkappUnitTest {
         val fallback = HomeCustomizationPolicy.deserialize(null)
         assertEquals(HomeSectionType.entries, fallback.normalizedOrder)
         assertTrue(fallback.hiddenSections.isEmpty())
+    }
+
+    @Test
+    fun homePhotoShowcasePolicy_returnsBothLatestPartnerAndMyPhotosNewestFirst() {
+        // 1) Boş liste -> boş döner
+        assertTrue(HomePhotoShowcasePolicy.selectCoupleShowcasePhotos(emptyList()).isEmpty())
+
+        // 2) Farklı günlerde atılmış birden çok fotoğraf -> her iki tarafın en günceli, en yeniden eskiye
+        val photos = listOf(
+            DailyPhotoItem("m1", "2026-12-20", "Ben", true, "b64", "eski ben", 100L),
+            DailyPhotoItem("p1", "2026-12-21", "Eş", false, "b64", "eski eş", 200L),
+            DailyPhotoItem("p2", "2026-12-22", "Eş", false, "b64", "güncel eş", 400L),
+            DailyPhotoItem("m2", "2026-12-24", "Ben", true, "b64", "güncel ben", 500L)
+        )
+        val result = HomePhotoShowcasePolicy.selectCoupleShowcasePhotos(photos)
+        assertEquals(2, result.size)
+        assertEquals("m2", result[0].id)
+        assertEquals("p2", result[1].id)
+
+        // 3) Sadece tek tarafın fotoğrafları varsa yalnızca en güncel olanı döner
+        val onlyPartner = listOf(
+            DailyPhotoItem("p1", "2026-12-21", "Eş", false, "b64", "eski eş", 200L),
+            DailyPhotoItem("p2", "2026-12-23", "Eş", false, "b64", "yeni eş", 600L)
+        )
+        val singleResult = HomePhotoShowcasePolicy.selectCoupleShowcasePhotos(onlyPartner)
+        assertEquals(1, singleResult.size)
+        assertEquals("p2", singleResult[0].id)
     }
 }
