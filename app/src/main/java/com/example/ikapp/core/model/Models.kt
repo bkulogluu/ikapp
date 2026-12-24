@@ -224,6 +224,8 @@ enum class HomeSectionType(
     SECRET_TOUCH("Gizli Dokunuş", "Tam ekran parmak izi buluşma alanı"),
     COUNTDOWN("Akıllı Geri Sayım", "Bir sonraki buluşma sayacı"),
     DAILY_QUESTION("Günün Sorusu", "Kilitli günlük çift sorusu"),
+    LATEST_DOODLE("Son Çizim", "Son çizim önizlemesi, not ve favorileme"),
+    DAILY_PHOTO("Günün Karesi", "Anlık fotoğraf önizlemesi ve favorileme"),
     QUICK_ACTIONS("Hızlı Erişim", "Çizim, fotoğraf ve sesli not kısayolları")
 }
 

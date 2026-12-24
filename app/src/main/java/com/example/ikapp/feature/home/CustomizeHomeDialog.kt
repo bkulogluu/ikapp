@@ -456,5 +456,7 @@ private fun sectionIcon(section: HomeSectionType): ImageVector = when (section) 
     HomeSectionType.SECRET_TOUCH -> IkappIcons.Fingerprint
     HomeSectionType.COUNTDOWN -> IkappIcons.Calendar
     HomeSectionType.DAILY_QUESTION -> IkappIcons.MessageHeart
+    HomeSectionType.LATEST_DOODLE -> IkappIcons.Brush
+    HomeSectionType.DAILY_PHOTO -> IkappIcons.Camera
     HomeSectionType.QUICK_ACTIONS -> IkappIcons.Sparkles
 }

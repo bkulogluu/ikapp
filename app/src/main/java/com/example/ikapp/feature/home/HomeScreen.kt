@@ -12,6 +12,7 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -21,6 +22,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -51,7 +53,9 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -69,6 +73,7 @@ import com.example.ikapp.core.designsystem.IkappIcons
 import com.example.ikapp.core.designsystem.PillTextField
 import com.example.ikapp.core.model.CountdownEvent
 import com.example.ikapp.core.model.CoupleInfo
+import com.example.ikapp.core.model.DailyPhotoItem
 import com.example.ikapp.core.model.DailyQuestionState
 import com.example.ikapp.core.model.DoodleItem
 import com.example.ikapp.core.model.HomeCustomization
@@ -78,6 +83,7 @@ import com.example.ikapp.core.model.TouchSyncState
 import com.example.ikapp.core.model.UserProfile
 import com.example.ikapp.core.util.HapticAndNotificationHelper
 import com.example.ikapp.core.util.IkappFormatters
+import com.example.ikapp.core.util.MediaHelper
 import com.example.ikapp.feature.moments.MomentsSubTab
 import com.example.ikapp.ui.theme.AccentLavender
 import com.example.ikapp.ui.theme.AccentMint
@@ -88,6 +94,9 @@ import com.example.ikapp.ui.theme.PrimaryCoral
 import com.example.ikapp.ui.theme.PrimaryCoralSoft
 import com.example.ikapp.ui.theme.SuccessGreen
 import com.example.ikapp.ui.theme.SurfacePill
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -99,6 +108,7 @@ fun HomeScreen(
     primaryEvent: CountdownEvent?,
     todayQuestion: DailyQuestionState?,
     latestDoodle: DoodleItem?,
+    dailyPhotos: List<DailyPhotoItem>,
     latestNudge: NudgeItem?,
     todayNudgeCount: Int,
     lastSentNudgeAtMillis: Long,
@@ -108,6 +118,8 @@ fun HomeScreen(
     homeCustomization: HomeCustomization,
     onUpdateHomeCustomization: (HomeCustomization) -> Unit,
     onResetHomeCustomization: () -> Unit,
+    onToggleDoodleFavorite: suspend (doodleId: String) -> RepoResult<Boolean>,
+    onTogglePhotoFavorite: suspend (photoId: String) -> RepoResult<Boolean>,
     openTouchPadInitially: Boolean,
     onConsumeOpenTouchPad: () -> Unit,
     onSyncTouch: suspend (isHolding: Boolean, x: Float, y: Float) -> RepoResult<TouchSyncState>,
@@ -838,6 +850,36 @@ fun HomeScreen(
                     }
                 }
 
+                HomeSectionType.LATEST_DOODLE -> {
+                    HomeDoodleShowcaseCard(
+                        latestDoodle = latestDoodle,
+                        partnerName = couple.partnerName,
+                        compactMode = homeCustomization.compactMode,
+                        cardPadding = cardPadding,
+                        accentColor = themeAccent,
+                        softColor = themeSoft,
+                        onOpenDoodle = { onOpenMoments(MomentsSubTab.DOODLE) },
+                        onToggleFavorite = { doodleId ->
+                            scope.launch { onToggleDoodleFavorite(doodleId) }
+                        }
+                    )
+                }
+
+                HomeSectionType.DAILY_PHOTO -> {
+                    HomeDailyPhotoShowcaseCard(
+                        photos = dailyPhotos,
+                        partnerName = couple.partnerName,
+                        compactMode = homeCustomization.compactMode,
+                        cardPadding = cardPadding,
+                        accentColor = themeAccent,
+                        softColor = themeSoft,
+                        onOpenPhotos = { onOpenMoments(MomentsSubTab.PHOTO) },
+                        onToggleFavorite = { photoId ->
+                            scope.launch { onTogglePhotoFavorite(photoId) }
+                        }
+                    )
+                }
+
                 HomeSectionType.QUICK_ACTIONS -> {
                     // Faz 2 Hızlı Erişim Kartları
                     Row(
@@ -1036,5 +1078,331 @@ private fun QuickActionCard(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
+    }
+}
+
+@Composable
+private fun HomeDoodleShowcaseCard(
+    latestDoodle: DoodleItem?,
+    partnerName: String,
+    compactMode: Boolean,
+    cardPadding: PaddingValues,
+    accentColor: Color,
+    softColor: Color,
+    onOpenDoodle: () -> Unit,
+    onToggleFavorite: (String) -> Unit
+) {
+    val bmp = remember(latestDoodle?.id, latestDoodle?.createdAtMillis) {
+        latestDoodle?.let { MediaHelper.decodeBase64ToBitmap(it.imageBase64) }
+    }
+    val timeFormatter = remember { SimpleDateFormat("dd MMM • HH:mm", Locale.forLanguageTag("tr-TR")) }
+
+    GlassCard(
+        cornerRadius = 28.dp,
+        contentPadding = cardPadding,
+        onClick = onOpenDoodle,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                CategoryChipBadge(
+                    label = when {
+                        latestDoodle == null -> "Son Çizim"
+                        latestDoodle.isMine -> "Senin Çizimin"
+                        else -> "${latestDoodle.senderName} çizdi"
+                    },
+                    backgroundColor = softColor,
+                    contentColor = accentColor
+                )
+                if (latestDoodle != null) {
+                    Text(
+                        text = timeFormatter.format(Date(latestDoodle.createdAtMillis)),
+                        style = MaterialTheme.typography.labelSmall.copy(color = InkSecondary)
+                    )
+                }
+            }
+            Text(
+                text = "Çiz →",
+                style = MaterialTheme.typography.labelMedium.copy(
+                    color = accentColor,
+                    fontWeight = FontWeight.Bold
+                )
+            )
+        }
+
+        Spacer(Modifier.height(if (compactMode) 8.dp else 10.dp))
+
+        if (bmp != null && latestDoodle != null) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(if (compactMode) 16f / 10f else 4f / 3f)
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(Color(MediaHelper.DOODLE_BG_COLOR))
+                    .border(1.dp, Color(0xFFF0DCE6), RoundedCornerShape(20.dp))
+            ) {
+                Image(
+                    bitmap = bmp.asImageBitmap(),
+                    contentDescription = latestDoodle.note.ifBlank { "Son çizim" },
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize()
+                )
+                Surface(
+                    onClick = { onToggleFavorite(latestDoodle.id) },
+                    shape = CircleShape,
+                    color = Color.White.copy(alpha = 0.92f),
+                    shadowElevation = 4.dp,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(10.dp)
+                        .size(36.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = if (latestDoodle.isFavorite) IkappIcons.Heart else IkappIcons.HeartOutline,
+                            contentDescription = if (latestDoodle.isFavorite) "Favoriden çıkar" else "Favorile",
+                            tint = accentColor,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                }
+            }
+            if (latestDoodle.note.isNotBlank()) {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = "“${latestDoodle.note}”",
+                    style = MaterialTheme.typography.titleMedium.copy(color = InkPrimary),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        } else {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(SurfacePill)
+                    .padding(horizontal = 14.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Icon(
+                    imageVector = IkappIcons.Brush,
+                    contentDescription = null,
+                    tint = accentColor,
+                    modifier = Modifier.size(20.dp)
+                )
+                Text(
+                    text = "$partnerName için ilk karalamanı bırakmak için dokun 🎨",
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeDailyPhotoShowcaseCard(
+    photos: List<DailyPhotoItem>,
+    partnerName: String,
+    compactMode: Boolean,
+    cardPadding: PaddingValues,
+    accentColor: Color,
+    softColor: Color,
+    onOpenPhotos: () -> Unit,
+    onToggleFavorite: (String) -> Unit
+) {
+    val todayKey = remember { IkappFormatters.formatDateKey() }
+    val todayPhotos = remember(photos, todayKey) { photos.filter { it.dateKey == todayKey } }
+    val displayPhotos = remember(todayPhotos, photos) {
+        when {
+            todayPhotos.size >= 2 -> todayPhotos.take(2)
+            todayPhotos.isNotEmpty() -> todayPhotos
+            photos.isNotEmpty() -> listOf(photos.first())
+            else -> emptyList()
+        }
+    }
+    val timeFormatter = remember { SimpleDateFormat("dd MMM • HH:mm", Locale.forLanguageTag("tr-TR")) }
+
+    GlassCard(
+        cornerRadius = 28.dp,
+        contentPadding = cardPadding,
+        onClick = onOpenPhotos,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                CategoryChipBadge(
+                    label = if (todayPhotos.isNotEmpty()) "Günün Karesi" else "Son Fotoğraf",
+                    backgroundColor = softColor,
+                    contentColor = accentColor
+                )
+                displayPhotos.firstOrNull()?.let { latest ->
+                    Text(
+                        text = timeFormatter.format(Date(latest.createdAtMillis)),
+                        style = MaterialTheme.typography.labelSmall.copy(color = InkSecondary)
+                    )
+                }
+            }
+            Text(
+                text = "Paylaş →",
+                style = MaterialTheme.typography.labelMedium.copy(
+                    color = accentColor,
+                    fontWeight = FontWeight.Bold
+                )
+            )
+        }
+
+        Spacer(Modifier.height(if (compactMode) 8.dp else 10.dp))
+
+        if (displayPhotos.isEmpty()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(SurfacePill)
+                    .padding(horizontal = 14.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Icon(
+                    imageVector = IkappIcons.Camera,
+                    contentDescription = null,
+                    tint = accentColor,
+                    modifier = Modifier.size(20.dp)
+                )
+                Text(
+                    text = "$partnerName ile günün ilk anlık karesini paylaşmak için dokun 📸",
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        } else if (displayPhotos.size == 1) {
+            val photo = displayPhotos.first()
+            HomePhotoFrame(
+                photo = photo,
+                aspectRatio = if (compactMode) 16f / 10f else 4f / 3f,
+                accentColor = accentColor,
+                onToggleFavorite = { onToggleFavorite(photo.id) },
+                modifier = Modifier.fillMaxWidth()
+            )
+            if (photo.caption.isNotBlank()) {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = photo.caption,
+                    style = MaterialTheme.typography.bodyMedium.copy(color = InkPrimary),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                displayPhotos.forEach { photo ->
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        HomePhotoFrame(
+                            photo = photo,
+                            aspectRatio = 1f,
+                            accentColor = accentColor,
+                            onToggleFavorite = { onToggleFavorite(photo.id) },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        if (photo.caption.isNotBlank()) {
+                            Text(
+                                text = photo.caption,
+                                style = MaterialTheme.typography.labelSmall.copy(color = InkSecondary),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomePhotoFrame(
+    photo: DailyPhotoItem,
+    aspectRatio: Float,
+    accentColor: Color,
+    onToggleFavorite: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val bmp = remember(photo.id, photo.createdAtMillis) {
+        MediaHelper.decodeBase64ToBitmap(photo.imageBase64)
+    }
+    Box(
+        modifier = modifier
+            .aspectRatio(aspectRatio)
+            .clip(RoundedCornerShape(20.dp))
+            .background(SurfacePill)
+            .border(1.dp, Color(0xFFF0DCE6), RoundedCornerShape(20.dp))
+    ) {
+        if (bmp != null) {
+            Image(
+                bitmap = bmp.asImageBitmap(),
+                contentDescription = photo.caption.ifBlank { "Günün karesi" },
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = Color(0xAA1F1926),
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .padding(8.dp)
+        ) {
+            Text(
+                text = if (photo.isMine) "Sen" else photo.senderName,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    color = Color.White,
+                    fontWeight = FontWeight.Bold
+                ),
+                maxLines = 1,
+                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+            )
+        }
+        Surface(
+            onClick = onToggleFavorite,
+            shape = CircleShape,
+            color = Color.White.copy(alpha = 0.92f),
+            shadowElevation = 3.dp,
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(8.dp)
+                .size(34.dp)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = if (photo.isFavorite) IkappIcons.Heart else IkappIcons.HeartOutline,
+                    contentDescription = if (photo.isFavorite) "Favoriden çıkar" else "Favorile",
+                    tint = accentColor,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
     }
 }

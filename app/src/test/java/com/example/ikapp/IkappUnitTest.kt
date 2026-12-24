@@ -391,6 +391,8 @@ class IkappUnitTest {
         val customized = HomeCustomization(
             sectionOrder = listOf(
                 HomeSectionType.SECRET_TOUCH,
+                HomeSectionType.LATEST_DOODLE,
+                HomeSectionType.DAILY_PHOTO,
                 HomeSectionType.COUNTDOWN,
                 HomeSectionType.DISTANCE_HERO,
                 HomeSectionType.NUDGE,
@@ -410,7 +412,14 @@ class IkappUnitTest {
         assertEquals("Mesafeler sadece sayı ♡", decoded.customMotto)
         assertTrue(decoded.compactMode)
 
-        // 4) Boş veya bozuk veri varsayılana güvenli döner
+        // 4) Eski kayıt (yeni çizim/fotoğraf bölümleri yokken kaydedilmiş) yeni bölümleri otomatik ekler
+        val legacyDecoded = HomeCustomizationPolicy.deserialize(
+            "order=DISTANCE_HERO,NUDGE,SECRET_TOUCH,COUNTDOWN,DAILY_QUESTION,QUICK_ACTIONS\nhidden=\ntheme=ROMANTIC_CORAL\ncompact=false\nmotto="
+        )
+        assertTrue(legacyDecoded.normalizedOrder.contains(HomeSectionType.LATEST_DOODLE))
+        assertTrue(legacyDecoded.normalizedOrder.contains(HomeSectionType.DAILY_PHOTO))
+
+        // 5) Boş veya bozuk veri varsayılana güvenli döner
         val fallback = HomeCustomizationPolicy.deserialize(null)
         assertEquals(HomeSectionType.entries, fallback.normalizedOrder)
         assertTrue(fallback.hiddenSections.isEmpty())
