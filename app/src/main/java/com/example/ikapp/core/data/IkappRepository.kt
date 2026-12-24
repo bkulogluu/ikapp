@@ -1022,9 +1022,11 @@ class LocalIkappRepository(
             return RepoResult.Success(
                 TouchSyncState(
                     myHolding = isHolding,
+                    myHasPosition = true,
                     myX = cx,
                     myY = cy,
                     partnerHolding = partnerHolding,
+                    partnerHasPosition = partnerHolding,
                     partnerX = 0.5f,
                     partnerY = 0.5f,
                     bothHolding = isHolding && partnerHolding,
@@ -1040,9 +1042,11 @@ class LocalIkappRepository(
                 RepoResult.Success(
                     TouchSyncState(
                         myHolding = d.myHolding,
+                        myHasPosition = d.myHasPosition,
                         myX = d.myX,
                         myY = d.myY,
                         partnerHolding = d.partnerHolding,
+                        partnerHasPosition = d.partnerHasPosition,
                         partnerX = d.partnerX,
                         partnerY = d.partnerY,
                         bothHolding = d.bothHolding,
@@ -1062,7 +1066,9 @@ class LocalIkappRepository(
             return RepoResult.Success(
                 TouchSyncState(
                     myHolding = false,
+                    myHasPosition = false,
                     partnerHolding = partnerHolding,
+                    partnerHasPosition = partnerHolding,
                     bothHolding = false,
                     isMatched = false
                 )
@@ -1076,9 +1082,11 @@ class LocalIkappRepository(
                 RepoResult.Success(
                     TouchSyncState(
                         myHolding = d.myHolding,
+                        myHasPosition = d.myHasPosition,
                         myX = d.myX,
                         myY = d.myY,
                         partnerHolding = d.partnerHolding,
+                        partnerHasPosition = d.partnerHasPosition,
                         partnerX = d.partnerX,
                         partnerY = d.partnerY,
                         bothHolding = d.bothHolding,

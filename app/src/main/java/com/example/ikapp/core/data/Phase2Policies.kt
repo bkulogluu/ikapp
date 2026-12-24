@@ -111,9 +111,19 @@ object TouchSyncPolicy {
     const val HOLD_LEASE_MS = 4_500L
     const val ACTIVE_HOLD_HEARTBEAT_MS = 250L
     const val IDLE_POLL_MS = 650L
+    const val HOLD_VIBRATION_DELAY_MS = 110L
     const val CURSOR_SENSOR_RADIUS = 0.11f
     const val CURSOR_MATCH_DISTANCE = CURSOR_SENSOR_RADIUS * 2f
     const val CURSOR_BADGE_RATIO = 0.145f
+
+    /**
+     * Titreşim yalnızca parmak belirli bir süre basılı tutuluyorken ve sensörler çakışıyorken aktif olur.
+     * Kısa tıklamalar sensörü konumlandırıp görsel olarak aktif eder ancak titretmez.
+     */
+    fun shouldVibrateOnTouch(
+        isHoldingLongEnough: Boolean,
+        isSensorOverlapping: Boolean
+    ): Boolean = isHoldingLongEnough && isSensorOverlapping
 
     /**
      * Mevcut genişlik ve yükseklik sınırları içine sığan en büyük 1:1 kare kenar uzunluğunu hesaplar.

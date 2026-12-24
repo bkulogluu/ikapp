@@ -174,9 +174,11 @@ data class D1PulseDto(
 
 data class D1TouchStateDto(
     val myHolding: Boolean,
+    val myHasPosition: Boolean = false,
     val myX: Float = 0.5f,
     val myY: Float = 0.5f,
     val partnerHolding: Boolean,
+    val partnerHasPosition: Boolean = false,
     val partnerX: Float = 0.5f,
     val partnerY: Float = 0.5f,
     val bothHolding: Boolean,
@@ -743,12 +745,16 @@ class CloudflareD1Client {
     }
 
     private fun parseTouchResponse(o: JSONObject): RepoResult<D1TouchStateDto> = runCatching {
+        val myHolding = o.optBoolean("myHolding", false)
+        val partnerHolding = o.optBoolean("partnerHolding", false)
         RepoResult.Success(
             D1TouchStateDto(
-                myHolding = o.optBoolean("myHolding", false),
+                myHolding = myHolding,
+                myHasPosition = o.optBoolean("myHasPosition", myHolding),
                 myX = o.optDouble("myX", 0.5).toFloat().coerceIn(0f, 1f),
                 myY = o.optDouble("myY", 0.5).toFloat().coerceIn(0f, 1f),
-                partnerHolding = o.optBoolean("partnerHolding", false),
+                partnerHolding = partnerHolding,
+                partnerHasPosition = o.optBoolean("partnerHasPosition", partnerHolding),
                 partnerX = o.optDouble("partnerX", 0.5).toFloat().coerceIn(0f, 1f),
                 partnerY = o.optDouble("partnerY", 0.5).toFloat().coerceIn(0f, 1f),
                 bothHolding = o.optBoolean("bothHolding", false),

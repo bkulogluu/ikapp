@@ -1033,9 +1033,11 @@ export default {
           "SELECT device_token, display_name, is_holding, hold_started_at, pos_x, pos_y, updated_at FROM touch_presence WHERE couple_id = ?"
         ).bind(me.couple_id).all();
         let myHolding = false;
+        let myHasPosition = false;
         let myX = 0.5;
         let myY = 0.5;
         let partnerHolding = false;
+        let partnerHasPosition = false;
         let partnerX = 0.5;
         let partnerY = 0.5;
         let partnerName = null;
@@ -1045,10 +1047,12 @@ export default {
           const rx = sanitizeNumber(r.pos_x, 0.5, 0, 1);
           const ry = sanitizeNumber(r.pos_y, 0.5, 0, 1);
           if (r.device_token === me.device_token) {
+            myHasPosition = true;
             myHolding = active;
             myX = rx;
             myY = ry;
           } else {
+            partnerHasPosition = true;
             partnerHolding = active;
             partnerX = rx;
             partnerY = ry;
@@ -1061,9 +1065,11 @@ export default {
         const isMatched = bothHolding && distance <= TOUCH_MATCH_DISTANCE;
         return json({
           myHolding,
+          myHasPosition,
           myX,
           myY,
           partnerHolding,
+          partnerHasPosition,
           partnerX,
           partnerY,
           bothHolding,

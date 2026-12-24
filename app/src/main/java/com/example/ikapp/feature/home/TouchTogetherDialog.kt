@@ -109,8 +109,10 @@ private val MatchedCrimson = Color(0xFFFF2E63)
  */
 @Stable
 class TouchPadSharedState(initialPartnerHolding: Boolean) {
+    var myHasPosition by mutableStateOf(false)
     var myX by mutableFloatStateOf(0.35f)
     var myY by mutableFloatStateOf(0.50f)
+    var partnerHasPosition by mutableStateOf(initialPartnerHolding)
     var partnerHolding by mutableStateOf(initialPartnerHolding)
     var partnerX by mutableFloatStateOf(0.65f)
     var partnerY by mutableFloatStateOf(0.50f)
@@ -122,8 +124,11 @@ class TouchPadSharedState(initialPartnerHolding: Boolean) {
 fun rememberTouchPadSharedState(initialPartnerHolding: Boolean): TouchPadSharedState {
     val state = remember { TouchPadSharedState(initialPartnerHolding) }
     LaunchedEffect(initialPartnerHolding) {
-        if (initialPartnerHolding && !state.partnerHolding) {
-            state.partnerHolding = true
+        if (initialPartnerHolding) {
+            state.partnerHasPosition = true
+            if (!state.partnerHolding) {
+                state.partnerHolding = true
+            }
         }
     }
     return state
@@ -155,9 +160,15 @@ fun TouchTogetherHomeCard(
             when (val res = onPollTouch()) {
                 is RepoResult.Success -> {
                     sharedState.partnerHolding = res.data.partnerHolding
-                    if (res.data.partnerHolding) {
+                    if (res.data.partnerHasPosition || res.data.partnerHolding) {
+                        sharedState.partnerHasPosition = true
                         sharedState.partnerX = res.data.partnerX
                         sharedState.partnerY = res.data.partnerY
+                    }
+                    if (!sharedState.myHasPosition && res.data.myHasPosition) {
+                        sharedState.myHasPosition = true
+                        sharedState.myX = res.data.myX
+                        sharedState.myY = res.data.myY
                     }
                 }
                 is RepoResult.Error -> Unit
@@ -397,7 +408,7 @@ fun TouchTogetherDialog(
         isClosing = true
         HapticAndNotificationHelper.stopContinuousVibration(context)
         scope.launch {
-            if (isRemoteMode) {
+            if (isRemoteMode && sharedState.myHasPosition) {
                 launch { runCatching { onSyncTouch(false, sharedState.myX, sharedState.myY) } }
             }
             revealAnim.animateTo(
@@ -409,10 +420,20 @@ fun TouchTogetherDialog(
     }
 
     var myHolding by remember { mutableStateOf(false) }
+    var isLongEnoughHold by remember { mutableStateOf(false) }
     var viewportWidthPx by remember { mutableIntStateOf(0) }
     var viewportHeightPx by remember { mutableIntStateOf(0) }
     var matchedSeconds by remember { mutableIntStateOf(0) }
     var networkError by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(myHolding) {
+        if (myHolding) {
+            delay(TouchSyncPolicy.HOLD_VIBRATION_DELAY_MS)
+            isLongEnoughHold = true
+        } else {
+            isLongEnoughHold = false
+        }
+    }
 
     val demoTargets = remember {
         listOf(
@@ -424,7 +445,13 @@ fun TouchTogetherDialog(
         )
     }
 
+    val myCursorVisible = sharedState.myHasPosition || myHolding
     val effectivePartnerHolding = if (isRemoteMode) sharedState.partnerHolding else sharedState.demoPartnerHolding
+    val effectivePartnerVisible = if (isRemoteMode) {
+        sharedState.partnerHasPosition || sharedState.partnerHolding
+    } else {
+        sharedState.demoPartnerHolding
+    }
     val targetPartnerX = if (isRemoteMode) sharedState.partnerX else demoTargets[sharedState.demoPresetIndex].first
     val targetPartnerY = if (isRemoteMode) sharedState.partnerY else demoTargets[sharedState.demoPresetIndex].second
 
@@ -439,33 +466,36 @@ fun TouchTogetherDialog(
         label = "fullPartnerY"
     )
 
-    // Ekranın tamamında her yönde piksel-uyumlu algı dairesi çakışması
-    val isMatched = !isClosing && TouchSyncPolicy.areCursorsTouchingInViewport(
-        myHolding = myHolding,
+    // Sensör çakışması: tıklayıp bırakılsa bile son konumlarda görsel olarak aktif kalır
+    val isSensorOverlapping = !isClosing && TouchSyncPolicy.areCursorsTouchingInViewport(
+        myHolding = myCursorVisible,
         myX = sharedState.myX,
         myY = sharedState.myY,
-        partnerHolding = effectivePartnerHolding,
+        partnerHolding = effectivePartnerVisible,
         partnerX = smoothPartnerX,
         partnerY = smoothPartnerY,
         viewportWidth = viewportWidthPx.toFloat(),
         viewportHeight = viewportHeightPx.toFloat()
     )
+    // Titreşim SADECE parmak basılı tutulurken ve sensörler çakışıyorken gerçekleşir
+    val isVibrating = !isClosing && TouchSyncPolicy.shouldVibrateOnTouch(
+        isHoldingLongEnough = isLongEnoughHold,
+        isSensorOverlapping = isSensorOverlapping
+    )
 
     val latestMyHolding by rememberUpdatedState(myHolding)
+    val latestMyHasPosition by rememberUpdatedState(sharedState.myHasPosition)
     val latestMyX by rememberUpdatedState(sharedState.myX)
     val latestMyY by rememberUpdatedState(sharedState.myY)
-    val latestIsMatched by rememberUpdatedState(isMatched)
 
     LaunchedEffect(myHolding) {
         if (myHolding) {
-            if (!latestIsMatched) {
-                HapticAndNotificationHelper.triggerSoftTouchFeedback(context)
-            }
             if (isRemoteMode) {
                 when (val res = onSyncTouch(true, latestMyX, latestMyY)) {
                     is RepoResult.Success -> {
                         sharedState.partnerHolding = res.data.partnerHolding
-                        if (res.data.partnerHolding) {
+                        if (res.data.partnerHasPosition || res.data.partnerHolding) {
+                            sharedState.partnerHasPosition = true
                             sharedState.partnerX = res.data.partnerX
                             sharedState.partnerY = res.data.partnerY
                         }
@@ -476,7 +506,7 @@ fun TouchTogetherDialog(
             }
         } else {
             HapticAndNotificationHelper.stopContinuousVibration(context)
-            if (isRemoteMode) {
+            if (isRemoteMode && latestMyHasPosition) {
                 onSyncTouch(false, latestMyX, latestMyY)
             }
         }
@@ -516,9 +546,15 @@ fun TouchTogetherDialog(
                     is RepoResult.Success -> {
                         failCount = 0
                         sharedState.partnerHolding = res.data.partnerHolding
-                        if (res.data.partnerHolding) {
+                        if (res.data.partnerHasPosition || res.data.partnerHolding) {
+                            sharedState.partnerHasPosition = true
                             sharedState.partnerX = res.data.partnerX
                             sharedState.partnerY = res.data.partnerY
+                        }
+                        if (!sharedState.myHasPosition && res.data.myHasPosition) {
+                            sharedState.myHasPosition = true
+                            sharedState.myX = res.data.myX
+                            sharedState.myY = res.data.myY
                         }
                         networkError = null
                     }
@@ -535,9 +571,9 @@ fun TouchTogetherDialog(
         }
     }
 
-    // Algı daireleri çakıştığı an kesintisiz güçlü titreşim, ayrılınca ANINDA durur!
-    LaunchedEffect(isMatched) {
-        if (isMatched) {
+    // Kesintisiz güçlü titreşim SADECE basılı tutulurken ve algı daireleri çakışınca!
+    LaunchedEffect(isVibrating) {
+        if (isVibrating) {
             matchedSeconds = 0
             HapticAndNotificationHelper.startSyncedStrongVibration(context)
             while (true) {
@@ -553,7 +589,7 @@ fun TouchTogetherDialog(
     DisposableEffect(Unit) {
         onDispose {
             HapticAndNotificationHelper.stopContinuousVibration(context)
-            if (isRemoteMode && latestMyHolding) {
+            if (isRemoteMode && latestMyHasPosition) {
                 val rx = latestMyX
                 val ry = latestMyY
                 CoroutineScope(Dispatchers.IO).launch {
@@ -569,7 +605,7 @@ fun TouchTogetherDialog(
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
             animation = tween(
-                durationMillis = if (isMatched) 720 else 1900,
+                durationMillis = if (isVibrating) 720 else 1900,
                 easing = LinearEasing
             ),
             repeatMode = RepeatMode.Restart
@@ -577,20 +613,25 @@ fun TouchTogetherDialog(
         label = "fullWave"
     )
     val matchPulseScale by animateFloatAsState(
-        targetValue = if (isMatched) 1.15f else 1f,
+        targetValue = if (isVibrating) 1.15f else if (isSensorOverlapping) 1.07f else 1f,
         animationSpec = tween(150),
         label = "fullPulse"
     )
     val bgTint by animateColorAsState(
-        targetValue = if (isMatched) Color(0x30FF2E63) else Color.Transparent,
+        targetValue = when {
+            isVibrating -> Color(0x30FF2E63)
+            isSensorOverlapping -> Color(0x16FF2E63)
+            else -> Color.Transparent
+        },
         animationSpec = tween(220),
         label = "matchBgTint"
     )
     val frameBorderColor by animateColorAsState(
         targetValue = when {
-            isMatched -> MatchedCrimson
-            effectivePartnerHolding -> PartnerCursorPrimary.copy(alpha = 0.85f)
-            myHolding -> MyCursorPrimary.copy(alpha = 0.82f)
+            isVibrating -> MatchedCrimson
+            isSensorOverlapping -> MatchedCrimson.copy(alpha = 0.72f)
+            effectivePartnerVisible -> PartnerCursorPrimary.copy(alpha = if (effectivePartnerHolding) 0.85f else 0.58f)
+            myCursorVisible -> MyCursorPrimary.copy(alpha = if (myHolding) 0.82f else 0.58f)
             else -> Color(0xFFA77898)
         },
         animationSpec = tween(220),
@@ -695,7 +736,7 @@ fun TouchTogetherDialog(
                     )
                     .background(bgTint)
                     .border(
-                        width = if (isMatched) 3.dp else 2.2.dp,
+                        width = if (isVibrating) 3.dp else if (isSensorOverlapping) 2.6.dp else 2.2.dp,
                         color = frameBorderColor,
                         shape = touchSurfaceShape
                     )
@@ -708,6 +749,7 @@ fun TouchTogetherDialog(
                             val down = awaitFirstDown(requireUnconsumed = false)
                             val w = size.width.coerceAtLeast(1).toFloat()
                             val h = size.height.coerceAtLeast(1).toFloat()
+                            sharedState.myHasPosition = true
                             sharedState.myX = (down.position.x / w).coerceIn(0f, 1f)
                             sharedState.myY = (down.position.y / h).coerceIn(0f, 1f)
                             down.consume()
@@ -766,12 +808,14 @@ fun TouchTogetherDialog(
                     val myCenter = Offset(sharedState.myX * w, sharedState.myY * h)
                     val partnerCenter = Offset(smoothPartnerX * w, smoothPartnerY * h)
 
-                    // Parmakların etrafında yumuşak atmosferik aura
-                    if (effectivePartnerHolding) {
+                    // Parmakların etrafında yumuşak atmosferik aura (basılı değilken daha hafif)
+                    if (effectivePartnerVisible) {
                         drawCircle(
                             brush = Brush.radialGradient(
                                 colors = listOf(
-                                    (if (isMatched) MatchedCrimson else PartnerCursorPrimary).copy(alpha = 0.22f),
+                                    (if (isSensorOverlapping) MatchedCrimson else PartnerCursorPrimary).copy(
+                                        alpha = if (effectivePartnerHolding) 0.22f else 0.12f
+                                    ),
                                     Color.Transparent
                                 ),
                                 center = partnerCenter,
@@ -781,11 +825,13 @@ fun TouchTogetherDialog(
                             center = partnerCenter
                         )
                     }
-                    if (myHolding) {
+                    if (myCursorVisible) {
                         drawCircle(
                             brush = Brush.radialGradient(
                                 colors = listOf(
-                                    (if (isMatched) MatchedCrimson else MyCursorPrimary).copy(alpha = 0.22f),
+                                    (if (isSensorOverlapping) MatchedCrimson else MyCursorPrimary).copy(
+                                        alpha = if (myHolding) 0.22f else 0.12f
+                                    ),
                                     Color.Transparent
                                 ),
                                 center = myCenter,
@@ -796,8 +842,8 @@ fun TouchTogetherDialog(
                         )
                     }
 
-                    // İkisi de basılı ama henüz algı daireleri temas etmediyse yumuşak kesikli rehber bağ
-                    if (myHolding && effectivePartnerHolding && !isMatched) {
+                    // İki imleç görünür ama henüz algı daireleri temas etmediyse yumuşak kesikli rehber bağ
+                    if (myCursorVisible && effectivePartnerVisible && !isSensorOverlapping) {
                         drawLine(
                             color = Color(0x4A8A6BC1),
                             start = myCenter,
@@ -807,83 +853,115 @@ fun TouchTogetherDialog(
                         )
                     }
 
-                    // Eşin algı dairesi (mavi-lavanta)
-                    if (effectivePartnerHolding) {
-                        val ringColor = if (isMatched) MatchedCrimson else PartnerCursorPrimary
-                        val pulseR = sensorRadiusPx * (1f + waveProgress * 0.30f)
+                    // Eşin algı dairesi (mavi-lavanta) — son konumda aktif kalır
+                    if (effectivePartnerVisible) {
+                        val ringColor = if (isSensorOverlapping) MatchedCrimson else PartnerCursorPrimary
+                        if (effectivePartnerHolding) {
+                            val pulseR = sensorRadiusPx * (1f + waveProgress * 0.30f)
+                            drawCircle(
+                                color = ringColor.copy(alpha = (1f - waveProgress) * 0.26f),
+                                radius = pulseR,
+                                center = partnerCenter,
+                                style = Stroke(width = ringStroke * 0.8f)
+                            )
+                        }
                         drawCircle(
-                            color = ringColor.copy(alpha = (1f - waveProgress) * 0.26f),
-                            radius = pulseR,
-                            center = partnerCenter,
-                            style = Stroke(width = ringStroke * 0.8f)
-                        )
-                        drawCircle(
-                            color = ringColor.copy(alpha = if (isMatched) 0.24f else 0.15f),
+                            color = ringColor.copy(
+                                alpha = when {
+                                    isVibrating -> 0.26f
+                                    isSensorOverlapping -> 0.20f
+                                    effectivePartnerHolding -> 0.15f
+                                    else -> 0.10f
+                                }
+                            ),
                             radius = sensorRadiusPx,
                             center = partnerCenter
                         )
                         drawCircle(
-                            color = ringColor.copy(alpha = if (isMatched) 0.94f else 0.76f),
+                            color = ringColor.copy(
+                                alpha = when {
+                                    isSensorOverlapping -> 0.94f
+                                    effectivePartnerHolding -> 0.78f
+                                    else -> 0.48f
+                                }
+                            ),
                             radius = sensorRadiusPx,
                             center = partnerCenter,
                             style = Stroke(
-                                width = if (isMatched) matchedStroke else ringStroke,
-                                pathEffect = if (isMatched) null else dashEffect
+                                width = if (isSensorOverlapping) matchedStroke else ringStroke,
+                                pathEffect = if (isSensorOverlapping) null else dashEffect
                             )
                         )
                     }
 
-                    // Kendi algı dairem (mercan-pembe)
-                    if (myHolding) {
-                        val ringColor = if (isMatched) MatchedCrimson else MyCursorPrimary
-                        val pulseR = sensorRadiusPx * (1f + waveProgress * 0.28f)
+                    // Kendi algı dairem (mercan-pembe) — son konumda aktif kalır
+                    if (myCursorVisible) {
+                        val ringColor = if (isSensorOverlapping) MatchedCrimson else MyCursorPrimary
+                        if (myHolding) {
+                            val pulseR = sensorRadiusPx * (1f + waveProgress * 0.28f)
+                            drawCircle(
+                                color = ringColor.copy(alpha = (1f - waveProgress) * 0.26f),
+                                radius = pulseR,
+                                center = myCenter,
+                                style = Stroke(width = ringStroke * 0.8f)
+                            )
+                        }
                         drawCircle(
-                            color = ringColor.copy(alpha = (1f - waveProgress) * 0.26f),
-                            radius = pulseR,
-                            center = myCenter,
-                            style = Stroke(width = ringStroke * 0.8f)
-                        )
-                        drawCircle(
-                            color = ringColor.copy(alpha = if (isMatched) 0.24f else 0.15f),
+                            color = ringColor.copy(
+                                alpha = when {
+                                    isVibrating -> 0.26f
+                                    isSensorOverlapping -> 0.20f
+                                    myHolding -> 0.15f
+                                    else -> 0.10f
+                                }
+                            ),
                             radius = sensorRadiusPx,
                             center = myCenter
                         )
                         drawCircle(
-                            color = ringColor.copy(alpha = if (isMatched) 0.96f else 0.80f),
+                            color = ringColor.copy(
+                                alpha = when {
+                                    isSensorOverlapping -> 0.96f
+                                    myHolding -> 0.82f
+                                    else -> 0.50f
+                                }
+                            ),
                             radius = sensorRadiusPx,
                             center = myCenter,
-                            style = Stroke(width = if (isMatched) matchedStroke else ringStroke)
+                            style = Stroke(width = if (isSensorOverlapping) matchedStroke else ringStroke)
                         )
                     }
 
-                    // Algı daireleri çakışınca yayılan şiddetli titreşim şok dalgaları
-                    if (isMatched) {
+                    // Sensör algılandığında bağlantı çizgisi; titreşim şok dalgaları yalnızca basılı tutulurken!
+                    if (isSensorOverlapping) {
                         val mid = Offset(
                             (myCenter.x + partnerCenter.x) / 2f,
                             (myCenter.y + partnerCenter.y) / 2f
                         )
                         drawLine(
-                            color = MatchedCrimson.copy(alpha = 0.78f),
+                            color = MatchedCrimson.copy(alpha = if (isVibrating) 0.82f else 0.55f),
                             start = myCenter,
                             end = partnerCenter,
                             strokeWidth = matchedStroke
                         )
-                        val waveStroke = (minDim * 0.017f).coerceIn(4f, 9f)
-                        for (i in 0 until 3) {
-                            val p = (waveProgress + i / 3f) % 1f
-                            val r = sensorRadiusPx * (0.8f + p * 2.3f)
-                            drawCircle(
-                                color = MatchedCrimson.copy(alpha = (1f - p) * 0.65f),
-                                radius = r,
-                                center = mid,
-                                style = Stroke(width = waveStroke * (1f - p * 0.5f))
-                            )
+                        if (isVibrating) {
+                            val waveStroke = (minDim * 0.017f).coerceIn(4f, 9f)
+                            for (i in 0 until 3) {
+                                val p = (waveProgress + i / 3f) % 1f
+                                val r = sensorRadiusPx * (0.8f + p * 2.3f)
+                                drawCircle(
+                                    color = MatchedCrimson.copy(alpha = (1f - p) * 0.65f),
+                                    radius = r,
+                                    center = mid,
+                                    style = Stroke(width = waveStroke * (1f - p * 0.5f))
+                                )
+                            }
                         }
                     }
                 }
 
-                // Boşta iken ortada sevimli ipucu (parmak koyunca kaybolur)
-                if (!myHolding && !effectivePartnerHolding) {
+                // Boşta iken ortada sevimli ipucu (henüz hiç iz bırakılmamışsa görünür)
+                if (!myCursorVisible && !effectivePartnerVisible) {
                     Column(
                         modifier = Modifier
                             .align(Alignment.Center)
@@ -913,7 +991,7 @@ fun TouchTogetherDialog(
                             )
                         }
                         Text(
-                            text = "Ekranın herhangi bir yerine dokun & kaydır",
+                            text = "Dokunarak iz bırak, basılı tutup titret",
                             style = MaterialTheme.typography.titleMedium.copy(
                                 color = InkPrimary,
                                 fontWeight = FontWeight.Bold
@@ -921,57 +999,63 @@ fun TouchTogetherDialog(
                             textAlign = TextAlign.Center
                         )
                         Text(
-                            text = "$partnerName ile parmak izi algı daireleriniz aynı yere gelince telefonlarınız birlikte titrer, ayrılınca durur.",
+                            text = "İmleçler son bastığınız yerde kalır ve sensörü aktif durur. Titreşim yalnızca basılı tutarken gerçekleşir.",
                             style = MaterialTheme.typography.bodySmall.copy(color = InkSecondary),
                             textAlign = TextAlign.Center
                         )
                     }
                 }
 
-                // Eşin Parmak İzi İmleci (Mavi-Lavanta, -8°)
-                if (effectivePartnerHolding && viewportWidthPx > 0 && viewportHeightPx > 0) {
+                // Eşin Parmak İzi İmleci (Mavi-Lavanta, -8°) — son dokunduğu yerde görünür kalır
+                if (effectivePartnerVisible && viewportWidthPx > 0 && viewportHeightPx > 0) {
                     val px = (smoothPartnerX * viewportWidthPx - cursorWrapHalfPx).roundToInt()
                     val py = (smoothPartnerY * viewportHeightPx - cursorBadgeHalfPx).roundToInt()
                     FingerprintCursorBadge(
                         label = partnerName.take(10),
-                        gradient = if (isMatched) {
+                        gradient = if (isSensorOverlapping) {
                             listOf(Color(0xFFFF5E7E), MatchedCrimson)
                         } else {
                             listOf(PartnerCursorLight, PartnerCursorPrimary)
                         },
-                        labelBg = if (isMatched) MatchedCrimson else PartnerCursorPrimary,
+                        labelBg = if (isSensorOverlapping) MatchedCrimson else PartnerCursorPrimary,
                         rotationDeg = -8f,
-                        scale = if (isMatched) matchPulseScale else 1f,
+                        scale = if (isSensorOverlapping) matchPulseScale else if (effectivePartnerHolding) 1.03f else 0.96f,
                         badgeDp = cursorBadgeDp,
                         modifier = Modifier
                             .offset { IntOffset(px, py) }
                             .width(cursorWrapWidthDp)
+                            .graphicsLayer {
+                                alpha = if (effectivePartnerHolding || isSensorOverlapping) 1f else 0.78f
+                            }
                     )
                 }
 
-                // Kendi Parmak İzi İmlecin (Mercan-Pembe, +8°)
-                if (myHolding && viewportWidthPx > 0 && viewportHeightPx > 0) {
+                // Kendi Parmak İzi İmlecin (Mercan-Pembe, +8°) — son dokunduğun yerde görünür kalır
+                if (myCursorVisible && viewportWidthPx > 0 && viewportHeightPx > 0) {
                     val mx = (sharedState.myX * viewportWidthPx - cursorWrapHalfPx).roundToInt()
                     val my = (sharedState.myY * viewportHeightPx - cursorBadgeHalfPx).roundToInt()
                     FingerprintCursorBadge(
                         label = "Sen",
-                        gradient = if (isMatched) {
+                        gradient = if (isSensorOverlapping) {
                             listOf(Color(0xFFFF4D6D), MatchedCrimson)
                         } else {
                             listOf(MyCursorLight, MyCursorPrimary)
                         },
-                        labelBg = if (isMatched) MatchedCrimson else MyCursorPrimary,
+                        labelBg = if (isSensorOverlapping) MatchedCrimson else MyCursorPrimary,
                         rotationDeg = 8f,
-                        scale = if (isMatched) matchPulseScale else 1.04f,
+                        scale = if (isSensorOverlapping) matchPulseScale else if (myHolding) 1.04f else 0.96f,
                         badgeDp = cursorBadgeDp,
                         modifier = Modifier
                             .offset { IntOffset(mx, my) }
                             .width(cursorWrapWidthDp)
+                            .graphicsLayer {
+                                alpha = if (myHolding || isSensorOverlapping) 1f else 0.80f
+                            }
                     )
                 }
 
                 // Çakışma anında tam ortada atan kalp
-                if (isMatched && viewportWidthPx > 0 && viewportHeightPx > 0) {
+                if (isSensorOverlapping && viewportWidthPx > 0 && viewportHeightPx > 0) {
                     val heartBoxDp = (minDimDp * 0.082f).coerceIn(24.dp, 36.dp)
                     val heartHalfPx = with(density) { (heartBoxDp / 2).toPx() }
                     val midX = (((sharedState.myX + smoothPartnerX) / 2f) * viewportWidthPx - heartHalfPx).roundToInt()
@@ -987,7 +1071,7 @@ fun TouchTogetherDialog(
                     ) {
                         Icon(
                             imageVector = IkappIcons.Heart,
-                            contentDescription = "Buluştunuz",
+                            contentDescription = "Sensör algılandı",
                             tint = MatchedCrimson,
                             modifier = Modifier.size(heartBoxDp * 0.58f)
                         )
@@ -1004,17 +1088,19 @@ fun TouchTogetherDialog(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     val topStatus = when {
-                        isMatched -> "🔥 Buluştunuz • %02d:%02d".format(matchedSeconds / 60, matchedSeconds % 60)
-                        myHolding && effectivePartnerHolding -> "✨ Yaklaş — daireleri birleştir"
-                        effectivePartnerHolding -> "✨ $partnerName ekranda!"
-                        myHolding -> "$partnerName bekleniyor..."
+                        isVibrating -> "🔥 Titreşim Aktif • %02d:%02d".format(matchedSeconds / 60, matchedSeconds % 60)
+                        isSensorOverlapping -> "✨ Sensör Algılandı — titremek için basılı tut"
+                        myCursorVisible && effectivePartnerVisible -> "✨ Daireleri üst üste getir & basılı tut"
+                        effectivePartnerVisible -> "✨ $partnerName iz bıraktı — dokun & basılı tut"
+                        myCursorVisible -> "$partnerName bekleniyor..."
                         else -> "$myName ✦ $partnerName"
                     }
                     Surface(
                         shape = RoundedCornerShape(22.dp),
                         color = when {
-                            isMatched -> MatchedCrimson
-                            effectivePartnerHolding -> Color(0xE8EEF2FF)
+                            isVibrating -> MatchedCrimson
+                            isSensorOverlapping -> Color(0xF2FFE0EA)
+                            effectivePartnerVisible -> Color(0xE8EEF2FF)
                             else -> Color(0xCCFFFFFF)
                         }
                     ) {
@@ -1022,8 +1108,9 @@ fun TouchTogetherDialog(
                             text = topStatus,
                             style = MaterialTheme.typography.labelMedium.copy(
                                 color = when {
-                                    isMatched -> Color.White
-                                    effectivePartnerHolding -> PartnerCursorPrimary
+                                    isVibrating -> Color.White
+                                    isSensorOverlapping -> MatchedCrimson
+                                    effectivePartnerVisible -> PartnerCursorPrimary
                                     else -> InkPrimary
                                 },
                                 fontWeight = FontWeight.Bold

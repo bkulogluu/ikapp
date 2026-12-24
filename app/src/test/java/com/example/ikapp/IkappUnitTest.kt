@@ -368,6 +368,13 @@ class IkappUnitTest {
                 true, 0.50f, 0.45f, true, 0.50f, 0.54f, 1080f, 2400f
             )
         )
+
+        // Kısa tıklama sadece sensörü konumlandırır/aktif eder, titreşim yalnızca basılı tutarken çalışır
+        assertTrue(TouchSyncPolicy.HOLD_VIBRATION_DELAY_MS > 0L)
+        assertFalse(TouchSyncPolicy.shouldVibrateOnTouch(isHoldingLongEnough = false, isSensorOverlapping = true))
+        assertFalse(TouchSyncPolicy.shouldVibrateOnTouch(isHoldingLongEnough = true, isSensorOverlapping = false))
+        assertFalse(TouchSyncPolicy.shouldVibrateOnTouch(isHoldingLongEnough = false, isSensorOverlapping = false))
+        assertTrue(TouchSyncPolicy.shouldVibrateOnTouch(isHoldingLongEnough = true, isSensorOverlapping = true))
     }
 
     @Test

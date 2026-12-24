@@ -205,9 +205,11 @@ data class CustomQuestionItem(
 
 data class TouchSyncState(
     val myHolding: Boolean = false,
+    val myHasPosition: Boolean = false,
     val myX: Float = 0.5f,
     val myY: Float = 0.5f,
     val partnerHolding: Boolean = false,
+    val partnerHasPosition: Boolean = false,
     val partnerX: Float = 0.5f,
     val partnerY: Float = 0.5f,
     val bothHolding: Boolean = false,
