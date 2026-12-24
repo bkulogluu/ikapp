@@ -4,10 +4,14 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.BatteryManager
+import com.example.ikapp.core.model.BucketCategory
+import com.example.ikapp.core.model.BucketListItem
 import com.example.ikapp.core.model.CityPreset
 import com.example.ikapp.core.model.CityPresets
+import com.example.ikapp.core.model.CompanionType
 import com.example.ikapp.core.model.CountdownEvent
 import com.example.ikapp.core.model.CountdownEventType
+import com.example.ikapp.core.model.CoupleCompanionState
 import com.example.ikapp.core.model.CoupleInfo
 import com.example.ikapp.core.model.CustomQuestionItem
 import com.example.ikapp.core.model.DailyPhotoItem
@@ -20,6 +24,8 @@ import com.example.ikapp.core.model.IkappUiState
 import com.example.ikapp.core.model.MoodType
 import com.example.ikapp.core.model.NudgeItem
 import com.example.ikapp.core.model.PairingCodeInfo
+import com.example.ikapp.core.model.QuizPackResult
+import com.example.ikapp.core.model.TimeCapsuleItem
 import com.example.ikapp.core.model.UserProfile
 import com.example.ikapp.core.model.VoiceNoteItem
 import com.example.ikapp.core.model.WidgetSnapshot
@@ -107,6 +113,17 @@ interface IkappRepository {
     suspend fun submitCustomQuestionAnswer(questionId: String, answerText: String): RepoResult<Unit>
     suspend fun deleteCustomQuestion(questionId: String): RepoResult<Unit>
     fun simulatePartnerCustomAnswer(questionId: String)
+    suspend fun careForCompanion(): RepoResult<Unit>
+    suspend fun updateCompanionConfig(type: CompanionType, name: String): RepoResult<Unit>
+    suspend fun addBucketItem(title: String, category: BucketCategory): RepoResult<Unit>
+    suspend fun toggleBucketItem(itemId: String): RepoResult<Unit>
+    suspend fun deleteBucketItem(itemId: String): RepoResult<Unit>
+    suspend fun createTimeCapsule(title: String, body: String, moodEmoji: String, unlockAtMillis: Long): RepoResult<Unit>
+    suspend fun openTimeCapsule(capsuleId: String): RepoResult<String>
+    suspend fun deleteTimeCapsule(capsuleId: String): RepoResult<Unit>
+    suspend fun submitQuizAnswers(packId: String, answers: List<Int>): RepoResult<Unit>
+    fun simulatePartnerCompanionCare()
+    fun simulatePartnerQuizSubmission(packId: String)
     fun setupPin(pin: String)
     fun verifyPin(pin: String): Boolean
     fun disableLock()
@@ -158,6 +175,10 @@ class LocalIkappRepository(
             todayQuestion = todayQuestion,
             questionHistory = history,
             customQuestions = if (couple != null) loadCustomQuestions() else emptyList(),
+            companion = if (couple != null) loadCompanion() else null,
+            bucketItems = if (couple != null) loadBucketItems() else emptyList(),
+            timeCapsules = if (couple != null) loadTimeCapsules() else emptyList(),
+            quizResults = if (couple != null) loadQuizResults() else emptyList(),
             latestDoodle = if (couple != null) loadDoodle() else null,
             latestNudge = if (couple != null) loadLatestNudge() else null,
             todayNudgeCount = if (couple != null) prefs.getInt(KEY_TODAY_NUDGE_COUNT, 0) else 0,
@@ -398,6 +419,11 @@ class LocalIkappRepository(
             .remove(KEY_LAST_PHOTOS_LATEST_AT)
             .remove(KEY_VOICE_NOTES)
             .remove(KEY_CUSTOM_QUESTIONS)
+            .remove(KEY_COMPANION)
+            .remove(KEY_BUCKET_ITEMS)
+            .remove(KEY_TIME_CAPSULES)
+            .remove(KEY_CAPSULE_BODIES)
+            .remove(KEY_QUIZ_RESULTS)
             .apply()
         clearDoodleWidgetFile()
         PartnerLiveSyncService.stop(context)
@@ -410,6 +436,10 @@ class LocalIkappRepository(
                 todayQuestion = null,
                 questionHistory = emptyList(),
                 customQuestions = emptyList(),
+                companion = null,
+                bucketItems = emptyList(),
+                timeCapsules = emptyList(),
+                quizResults = emptyList(),
                 latestDoodle = null,
                 latestNudge = null,
                 todayNudgeCount = 0,
@@ -445,6 +475,11 @@ class LocalIkappRepository(
             .remove(KEY_LAST_PHOTOS_LATEST_AT)
             .remove(KEY_VOICE_NOTES)
             .remove(KEY_CUSTOM_QUESTIONS)
+            .remove(KEY_COMPANION)
+            .remove(KEY_BUCKET_ITEMS)
+            .remove(KEY_TIME_CAPSULES)
+            .remove(KEY_CAPSULE_BODIES)
+            .remove(KEY_QUIZ_RESULTS)
             .apply()
         clearDoodleWidgetFile()
         PartnerLiveSyncService.stop(context)
@@ -458,6 +493,10 @@ class LocalIkappRepository(
                 todayQuestion = null,
                 questionHistory = emptyList(),
                 customQuestions = emptyList(),
+                companion = null,
+                bucketItems = emptyList(),
+                timeCapsules = emptyList(),
+                quizResults = emptyList(),
                 latestDoodle = null,
                 latestNudge = null,
                 todayNudgeCount = 0,
@@ -1017,6 +1056,288 @@ class LocalIkappRepository(
         updateState { it.copy(customQuestions = updated) }
     }
 
+    // ---- Faz 3 Metotları ----
+
+    override suspend fun careForCompanion(): RepoResult<Unit> {
+        val todayKey = IkappFormatters.formatDateKey()
+        val now = System.currentTimeMillis()
+        mutationCounter.incrementAndGet()
+        val baseUrl = _state.value.apiBaseUrl
+        val token = _state.value.currentUser?.deviceToken.orEmpty()
+        val updated = if (baseUrl.isNotBlank() && token.isNotBlank()) {
+            when (val res = d1Client.careCompanion(baseUrl, token, todayKey)) {
+                is RepoResult.Error -> return res
+                is RepoResult.Success -> res.data.toState()
+            }
+        } else {
+            val current = _state.value.companion ?: CoupleCompanionState(lastInteractionAtMillis = now)
+            if (current.caredByMeToday) {
+                return RepoResult.Error("Bugün bakımını zaten yaptın! Yarın tekrar gel ♡")
+            }
+            val bonus = if (current.caredByPartnerToday) 10 else 0
+            val newPoints = current.carePoints + 15 + bonus
+            val newStreak = if (current.caredByPartnerToday) current.streakDays else current.streakDays + 1
+            val decayed = CompanionPolicy.computeDecayedHealth(current.health, current.lastInteractionAtMillis, now)
+            current.copy(
+                streakDays = newStreak,
+                bestStreak = maxOf(current.bestStreak, newStreak),
+                carePoints = newPoints,
+                stage = CompanionPolicy.stageForPoints(newPoints),
+                health = (decayed + 25).coerceAtMost(100),
+                caredByMeToday = true,
+                lastInteractionAtMillis = now
+            )
+        }
+        saveCompanion(updated)
+        updateState { it.copy(companion = updated, syncError = null) }
+        HapticAndNotificationHelper.triggerHeartbeatHaptic(context, _state.value.hapticStrength)
+        return RepoResult.Success(Unit)
+    }
+
+    override suspend fun updateCompanionConfig(type: CompanionType, name: String): RepoResult<Unit> {
+        val cleanName = name.trim().take(24)
+        if (cleanName.length < 2) {
+            return RepoResult.Error("İsim en az 2 karakter olmalı.")
+        }
+        val todayKey = IkappFormatters.formatDateKey()
+        mutationCounter.incrementAndGet()
+        val baseUrl = _state.value.apiBaseUrl
+        val token = _state.value.currentUser?.deviceToken.orEmpty()
+        val updated = if (baseUrl.isNotBlank() && token.isNotBlank()) {
+            when (val res = d1Client.updateCompanionConfig(baseUrl, token, type, cleanName, todayKey)) {
+                is RepoResult.Error -> return res
+                is RepoResult.Success -> res.data.toState()
+            }
+        } else {
+            (_state.value.companion ?: CoupleCompanionState()).copy(
+                companionType = type,
+                name = cleanName
+            )
+        }
+        saveCompanion(updated)
+        updateState { it.copy(companion = updated, syncError = null) }
+        return RepoResult.Success(Unit)
+    }
+
+    override suspend fun addBucketItem(title: String, category: BucketCategory): RepoResult<Unit> {
+        val cleanTitle = title.trim().take(120)
+        if (cleanTitle.length < 2) {
+            return RepoResult.Error("Madde en az 2 karakter olmalı.")
+        }
+        val user = _state.value.currentUser ?: return RepoResult.Error("Kullanıcı bulunamadı.")
+        mutationCounter.incrementAndGet()
+        val baseUrl = _state.value.apiBaseUrl
+        val token = user.deviceToken
+        val created = if (baseUrl.isNotBlank() && token.isNotBlank()) {
+            when (val res = d1Client.createBucketItem(baseUrl, token, cleanTitle, category)) {
+                is RepoResult.Error -> return res
+                is RepoResult.Success -> res.data.toItem()
+            }
+        } else {
+            BucketListItem(
+                id = UUID.randomUUID().toString(),
+                title = cleanTitle,
+                category = category,
+                isCompleted = false,
+                createdByName = user.displayName,
+                completedByName = null,
+                createdAtMillis = System.currentTimeMillis(),
+                completedAtMillis = null
+            )
+        }
+        val updated = (listOf(created) + _state.value.bucketItems)
+            .sortedWith(compareBy<BucketListItem> { it.isCompleted }.thenByDescending { it.createdAtMillis })
+            .take(80)
+        saveBucketItems(updated)
+        updateState { it.copy(bucketItems = updated, syncError = null) }
+        return RepoResult.Success(Unit)
+    }
+
+    override suspend fun toggleBucketItem(itemId: String): RepoResult<Unit> {
+        val user = _state.value.currentUser ?: return RepoResult.Error("Kullanıcı bulunamadı.")
+        mutationCounter.incrementAndGet()
+        val baseUrl = _state.value.apiBaseUrl
+        val token = user.deviceToken
+        val updatedItem = if (baseUrl.isNotBlank() && token.isNotBlank()) {
+            when (val res = d1Client.toggleBucketItem(baseUrl, token, itemId)) {
+                is RepoResult.Error -> return res
+                is RepoResult.Success -> res.data.toItem()
+            }
+        } else {
+            val existing = _state.value.bucketItems.firstOrNull { it.id == itemId }
+                ?: return RepoResult.Error("Kayıt bulunamadı.")
+            val nextDone = !existing.isCompleted
+            existing.copy(
+                isCompleted = nextDone,
+                completedByName = if (nextDone) user.displayName else null,
+                completedAtMillis = if (nextDone) System.currentTimeMillis() else null
+            )
+        }
+        val updated = _state.value.bucketItems
+            .map { if (it.id == itemId) updatedItem else it }
+            .sortedWith(compareBy<BucketListItem> { it.isCompleted }.thenByDescending { it.createdAtMillis })
+        saveBucketItems(updated)
+        updateState { it.copy(bucketItems = updated, syncError = null) }
+        return RepoResult.Success(Unit)
+    }
+
+    override suspend fun deleteBucketItem(itemId: String): RepoResult<Unit> {
+        mutationCounter.incrementAndGet()
+        val baseUrl = _state.value.apiBaseUrl
+        val token = _state.value.currentUser?.deviceToken.orEmpty()
+        if (baseUrl.isNotBlank() && token.isNotBlank()) {
+            val res = d1Client.deleteBucketItem(baseUrl, token, itemId)
+            if (res is RepoResult.Error) return res
+        }
+        val updated = _state.value.bucketItems.filterNot { it.id == itemId }
+        saveBucketItems(updated)
+        updateState { it.copy(bucketItems = updated) }
+        return RepoResult.Success(Unit)
+    }
+
+    override suspend fun createTimeCapsule(
+        title: String,
+        body: String,
+        moodEmoji: String,
+        unlockAtMillis: Long
+    ): RepoResult<Unit> {
+        val cleanTitle = title.trim().take(80)
+        val cleanBody = body.trim().take(2000)
+        val cleanEmoji = moodEmoji.trim().ifEmpty { "💌" }.take(8)
+        val now = System.currentTimeMillis()
+        if (cleanTitle.length < 2) return RepoResult.Error("Başlık en az 2 karakter olmalı.")
+        if (cleanBody.length < 5) return RepoResult.Error("Mektup en az 5 karakter olmalı.")
+        if (unlockAtMillis <= now + 60_000L) return RepoResult.Error("Açılış tarihi gelecekte olmalı.")
+
+        val user = _state.value.currentUser ?: return RepoResult.Error("Kullanıcı bulunamadı.")
+        mutationCounter.incrementAndGet()
+        val baseUrl = _state.value.apiBaseUrl
+        val token = user.deviceToken
+        val created = if (baseUrl.isNotBlank() && token.isNotBlank()) {
+            when (val res = d1Client.createTimeCapsule(baseUrl, token, cleanTitle, cleanBody, cleanEmoji, unlockAtMillis)) {
+                is RepoResult.Error -> return res
+                is RepoResult.Success -> res.data.toItem(unlocked = TimeCapsulePolicy.isUnlocked(res.data.unlockAt, now), body = null)
+            }
+        } else {
+            val id = UUID.randomUUID().toString()
+            saveCapsuleBody(id, cleanBody)
+            TimeCapsuleItem(
+                id = id,
+                senderName = user.displayName,
+                isMine = true,
+                title = cleanTitle,
+                moodEmoji = cleanEmoji,
+                unlockAtMillis = unlockAtMillis,
+                createdAtMillis = now,
+                isUnlocked = false,
+                openedBody = null
+            )
+        }
+        val updated = (listOf(created) + _state.value.timeCapsules).sortedBy { it.unlockAtMillis }.take(30)
+        saveTimeCapsules(updated)
+        updateState { it.copy(timeCapsules = updated, syncError = null) }
+        return RepoResult.Success(Unit)
+    }
+
+    override suspend fun openTimeCapsule(capsuleId: String): RepoResult<String> {
+        val existing = _state.value.timeCapsules.firstOrNull { it.id == capsuleId }
+            ?: return RepoResult.Error("Kapsül bulunamadı.")
+        val now = System.currentTimeMillis()
+        val baseUrl = _state.value.apiBaseUrl
+        val token = _state.value.currentUser?.deviceToken.orEmpty()
+        val bodyText = if (baseUrl.isNotBlank() && token.isNotBlank()) {
+            when (val res = d1Client.openTimeCapsule(baseUrl, token, capsuleId)) {
+                is RepoResult.Error -> return res
+                is RepoResult.Success -> res.data.body
+            }
+        } else {
+            if (!TimeCapsulePolicy.isUnlocked(existing.unlockAtMillis, now)) {
+                return RepoResult.Error("Bu mektup kapsülü henüz açılma tarihine ulaşmadı.")
+            }
+            loadCapsuleBodies()[capsuleId] ?: return RepoResult.Error("Mektup içeriği bulunamadı.")
+        }
+        saveCapsuleBody(capsuleId, bodyText)
+        val updated = _state.value.timeCapsules.map {
+            if (it.id == capsuleId) it.copy(isUnlocked = true, openedBody = bodyText) else it
+        }
+        saveTimeCapsules(updated)
+        updateState { it.copy(timeCapsules = updated) }
+        return RepoResult.Success(bodyText)
+    }
+
+    override suspend fun deleteTimeCapsule(capsuleId: String): RepoResult<Unit> {
+        mutationCounter.incrementAndGet()
+        val baseUrl = _state.value.apiBaseUrl
+        val token = _state.value.currentUser?.deviceToken.orEmpty()
+        if (baseUrl.isNotBlank() && token.isNotBlank()) {
+            val res = d1Client.deleteTimeCapsule(baseUrl, token, capsuleId)
+            if (res is RepoResult.Error) return res
+        }
+        val updated = _state.value.timeCapsules.filterNot { it.id == capsuleId }
+        saveTimeCapsules(updated)
+        updateState { it.copy(timeCapsules = updated) }
+        return RepoResult.Success(Unit)
+    }
+
+    override suspend fun submitQuizAnswers(packId: String, answers: List<Int>): RepoResult<Unit> {
+        if (answers.size != 5) {
+            return RepoResult.Error("Lütfen tüm 5 soruyu yanıtla.")
+        }
+        val cleanAnswers = answers.map { it.coerceIn(0, 3) }
+        mutationCounter.incrementAndGet()
+        val baseUrl = _state.value.apiBaseUrl
+        val token = _state.value.currentUser?.deviceToken.orEmpty()
+        val resultItem = if (baseUrl.isNotBlank() && token.isNotBlank()) {
+            when (val res = d1Client.submitQuizAnswers(baseUrl, token, packId, cleanAnswers)) {
+                is RepoResult.Error -> return res
+                is RepoResult.Success -> res.data.toItem()
+            }
+        } else {
+            val prev = _state.value.quizResults.firstOrNull { it.packId == packId }
+            QuizPackResult(
+                packId = packId,
+                myAnswers = cleanAnswers,
+                partnerHasSubmitted = prev?.partnerHasSubmitted == true,
+                partnerAnswers = if (prev?.partnerHasSubmitted == true) prev.partnerAnswers else null
+            )
+        }
+        val updated = _state.value.quizResults.filterNot { it.packId == packId } + resultItem
+        saveQuizResults(updated)
+        updateState { it.copy(quizResults = updated, syncError = null) }
+        return RepoResult.Success(Unit)
+    }
+
+    override fun simulatePartnerCompanionCare() {
+        val now = System.currentTimeMillis()
+        val current = _state.value.companion ?: CoupleCompanionState(lastInteractionAtMillis = now)
+        if (current.caredByPartnerToday) return
+        val bonus = if (current.caredByMeToday) 10 else 0
+        val newPoints = current.carePoints + 15 + bonus
+        val updated = current.copy(
+            carePoints = newPoints,
+            stage = CompanionPolicy.stageForPoints(newPoints),
+            health = (current.health + 15).coerceAtMost(100),
+            caredByPartnerToday = true,
+            lastInteractionAtMillis = now
+        )
+        saveCompanion(updated)
+        updateState { it.copy(companion = updated) }
+    }
+
+    override fun simulatePartnerQuizSubmission(packId: String) {
+        val prev = _state.value.quizResults.firstOrNull { it.packId == packId }
+        val demoAnswers = listOf(0, 2, 0, 1, 3)
+        val item = QuizPackResult(
+            packId = packId,
+            myAnswers = prev?.myAnswers,
+            partnerHasSubmitted = true,
+            partnerAnswers = demoAnswers
+        )
+        val updated = _state.value.quizResults.filterNot { it.packId == packId } + item
+        saveQuizResults(updated)
+        updateState { it.copy(quizResults = updated) }
+    }
+
     override fun simulatePartnerNudge() {
         val partnerName = _state.value.couple?.partnerName ?: "Deniz"
         val nudge = NudgeItem(
@@ -1451,6 +1772,22 @@ class LocalIkappRepository(
         val customQuestions = dto.customQuestions.map { it.toItem() }
         saveCustomQuestions(customQuestions)
 
+        val companion = dto.companion?.toState() ?: _state.value.companion
+        if (companion != null) saveCompanion(companion)
+
+        val bucketItems = dto.bucketItems.map { it.toItem() }
+        saveBucketItems(bucketItems)
+
+        val cachedBodies = loadCapsuleBodies()
+        val timeCapsules = dto.timeCapsules.map { c ->
+            val unlocked = TimeCapsulePolicy.isUnlocked(c.unlockAt, now) || c.isUnlocked
+            c.toItem(unlocked = unlocked, body = if (unlocked) cachedBodies[c.id] else null)
+        }
+        saveTimeCapsules(timeCapsules)
+
+        val quizResults = dto.quizResults.map { it.toItem() }
+        saveQuizResults(quizResults)
+
         if (couple != null && baseUrl.isNotBlank()) {
             val newestPhoto = photos.maxByOrNull { it.createdAtMillis }?.let { p ->
                 D1PulsePhotoDto(
@@ -1519,6 +1856,10 @@ class LocalIkappRepository(
                 todayQuestion = if (couple != null) todayState else null,
                 questionHistory = history,
                 customQuestions = if (couple != null) customQuestions else emptyList(),
+                companion = if (couple != null) companion else null,
+                bucketItems = if (couple != null) bucketItems else emptyList(),
+                timeCapsules = if (couple != null) timeCapsules else emptyList(),
+                quizResults = if (couple != null) quizResults else emptyList(),
                 latestDoodle = if (couple != null) latestDoodle else null,
                 latestNudge = if (couple != null) latestNudge else null,
                 todayNudgeCount = dto.todayNudgeCount,
@@ -2180,6 +2521,244 @@ class LocalIkappRepository(
         }.getOrDefault(emptyList())
     }
 
+    // ---- Faz 3 Dönüştürücü & Yerel Depolama Yardımcıları ----
+
+    private fun D1CompanionDto.toState(): CoupleCompanionState = CoupleCompanionState(
+        companionType = companionType,
+        name = name,
+        streakDays = streakDays,
+        bestStreak = bestStreak,
+        carePoints = carePoints,
+        stage = stage,
+        health = health,
+        caredByMeToday = caredByMeToday,
+        caredByPartnerToday = caredByPartnerToday,
+        lastInteractionAtMillis = lastInteractionAt
+    )
+
+    private fun D1BucketItemDto.toItem(): BucketListItem = BucketListItem(
+        id = id,
+        title = title,
+        category = category,
+        isCompleted = isCompleted,
+        createdByName = createdByName,
+        completedByName = completedByName,
+        createdAtMillis = createdAt,
+        completedAtMillis = completedAt
+    )
+
+    private fun D1TimeCapsuleDto.toItem(unlocked: Boolean, body: String?): TimeCapsuleItem = TimeCapsuleItem(
+        id = id,
+        senderName = senderName,
+        isMine = isMine,
+        title = title,
+        moodEmoji = moodEmoji,
+        unlockAtMillis = unlockAt,
+        createdAtMillis = createdAt,
+        isUnlocked = unlocked,
+        openedBody = body
+    )
+
+    private fun D1QuizResultDto.toItem(): QuizPackResult {
+        val unlocked = myAnswers != null && partnerHasSubmitted && partnerAnswers != null
+        return QuizPackResult(
+            packId = packId,
+            myAnswers = myAnswers,
+            partnerHasSubmitted = partnerHasSubmitted,
+            partnerAnswers = if (unlocked) partnerAnswers else null
+        )
+    }
+
+    private fun saveCompanion(c: CoupleCompanionState) {
+        val obj = JSONObject().apply {
+            put("companionType", c.companionType.name)
+            put("name", c.name)
+            put("streakDays", c.streakDays)
+            put("bestStreak", c.bestStreak)
+            put("carePoints", c.carePoints)
+            put("stage", c.stage)
+            put("health", c.health)
+            put("caredByMeToday", c.caredByMeToday)
+            put("caredByPartnerToday", c.caredByPartnerToday)
+            put("lastInteractionAtMillis", c.lastInteractionAtMillis)
+        }
+        prefs.edit().putString(KEY_COMPANION, obj.toString()).apply()
+    }
+
+    private fun loadCompanion(): CoupleCompanionState? {
+        val raw = prefs.getString(KEY_COMPANION, null) ?: return null
+        return runCatching {
+            val o = JSONObject(raw)
+            val rawType = o.optString("companionType", CompanionType.PLANT.name)
+            val type = CompanionType.entries.firstOrNull { it.name == rawType } ?: CompanionType.PLANT
+            val now = System.currentTimeMillis()
+            val lastTs = o.optLong("lastInteractionAtMillis", now)
+            CoupleCompanionState(
+                companionType = type,
+                name = o.optString("name", "Minik Filiz"),
+                streakDays = o.optInt("streakDays", 1),
+                bestStreak = o.optInt("bestStreak", 1),
+                carePoints = o.optInt("carePoints", 10),
+                stage = o.optInt("stage", 1),
+                health = CompanionPolicy.computeDecayedHealth(o.optInt("health", 100), lastTs, now),
+                caredByMeToday = o.optBoolean("caredByMeToday", false),
+                caredByPartnerToday = o.optBoolean("caredByPartnerToday", false),
+                lastInteractionAtMillis = lastTs
+            )
+        }.getOrNull()
+    }
+
+    private fun saveBucketItems(list: List<BucketListItem>) {
+        val arr = JSONArray()
+        list.forEach { item ->
+            arr.put(JSONObject().apply {
+                put("id", item.id)
+                put("title", item.title)
+                put("category", item.category.name)
+                put("isCompleted", item.isCompleted)
+                put("createdByName", item.createdByName)
+                if (item.completedByName != null) put("completedByName", item.completedByName)
+                put("createdAtMillis", item.createdAtMillis)
+                if (item.completedAtMillis != null) put("completedAtMillis", item.completedAtMillis)
+            })
+        }
+        prefs.edit().putString(KEY_BUCKET_ITEMS, arr.toString()).apply()
+    }
+
+    private fun loadBucketItems(): List<BucketListItem> {
+        val raw = prefs.getString(KEY_BUCKET_ITEMS, null) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    val rawCat = o.optString("category", BucketCategory.MEETING.name)
+                    val cat = BucketCategory.entries.firstOrNull { it.name == rawCat } ?: BucketCategory.MEETING
+                    add(
+                        BucketListItem(
+                            id = o.getString("id"),
+                            title = o.optString("title", ""),
+                            category = cat,
+                            isCompleted = o.optBoolean("isCompleted", false),
+                            createdByName = o.optString("createdByName", ""),
+                            completedByName = if (o.has("completedByName") && !o.isNull("completedByName")) {
+                                o.optString("completedByName").takeIf { it.isNotBlank() }
+                            } else null,
+                            createdAtMillis = o.optLong("createdAtMillis", 0L),
+                            completedAtMillis = if (o.has("completedAtMillis") && !o.isNull("completedAtMillis")) {
+                                o.optLong("completedAtMillis")
+                            } else null
+                        )
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun saveTimeCapsules(list: List<TimeCapsuleItem>) {
+        val arr = JSONArray()
+        list.forEach { c ->
+            arr.put(JSONObject().apply {
+                put("id", c.id)
+                put("senderName", c.senderName)
+                put("isMine", c.isMine)
+                put("title", c.title)
+                put("moodEmoji", c.moodEmoji)
+                put("unlockAtMillis", c.unlockAtMillis)
+                put("createdAtMillis", c.createdAtMillis)
+                put("isUnlocked", c.isUnlocked)
+            })
+        }
+        prefs.edit().putString(KEY_TIME_CAPSULES, arr.toString()).apply()
+    }
+
+    private fun loadTimeCapsules(): List<TimeCapsuleItem> {
+        val raw = prefs.getString(KEY_TIME_CAPSULES, null) ?: return emptyList()
+        val bodies = loadCapsuleBodies()
+        val now = System.currentTimeMillis()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    val id = o.getString("id")
+                    val unlockAt = o.optLong("unlockAtMillis", 0L)
+                    val unlocked = TimeCapsulePolicy.isUnlocked(unlockAt, now) || o.optBoolean("isUnlocked", false)
+                    add(
+                        TimeCapsuleItem(
+                            id = id,
+                            senderName = o.optString("senderName", "Eşin"),
+                            isMine = o.optBoolean("isMine", false),
+                            title = o.optString("title", "Mektup"),
+                            moodEmoji = o.optString("moodEmoji", "💌"),
+                            unlockAtMillis = unlockAt,
+                            createdAtMillis = o.optLong("createdAtMillis", 0L),
+                            isUnlocked = unlocked,
+                            openedBody = if (unlocked) bodies[id] else null
+                        )
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun saveCapsuleBody(id: String, body: String) {
+        val map = loadCapsuleBodies().toMutableMap()
+        map[id] = body
+        val obj = JSONObject()
+        map.forEach { (k, v) -> obj.put(k, v) }
+        prefs.edit().putString(KEY_CAPSULE_BODIES, obj.toString()).apply()
+    }
+
+    private fun loadCapsuleBodies(): Map<String, String> {
+        val raw = prefs.getString(KEY_CAPSULE_BODIES, null) ?: return emptyMap()
+        return runCatching {
+            val obj = JSONObject(raw)
+            buildMap {
+                obj.keys().forEach { key -> put(key, obj.optString(key, "")) }
+            }
+        }.getOrDefault(emptyMap())
+    }
+
+    private fun saveQuizResults(list: List<QuizPackResult>) {
+        val arr = JSONArray()
+        list.forEach { q ->
+            arr.put(JSONObject().apply {
+                put("packId", q.packId)
+                if (q.myAnswers != null) put("myAnswers", JSONArray(q.myAnswers))
+                put("partnerHasSubmitted", q.partnerHasSubmitted)
+                if (q.partnerAnswers != null) put("partnerAnswers", JSONArray(q.partnerAnswers))
+            })
+        }
+        prefs.edit().putString(KEY_QUIZ_RESULTS, arr.toString()).apply()
+    }
+
+    private fun loadQuizResults(): List<QuizPackResult> {
+        val raw = prefs.getString(KEY_QUIZ_RESULTS, null) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    val myArr = if (o.has("myAnswers") && !o.isNull("myAnswers")) o.optJSONArray("myAnswers") else null
+                    val partnerArr = if (o.has("partnerAnswers") && !o.isNull("partnerAnswers")) o.optJSONArray("partnerAnswers") else null
+                    val myList = myArr?.let { a -> buildList { for (j in 0 until a.length()) add(a.optInt(j, 0)) } }
+                    val partnerList = partnerArr?.let { a -> buildList { for (j in 0 until a.length()) add(a.optInt(j, 0)) } }
+                    val pHas = o.optBoolean("partnerHasSubmitted", partnerList != null)
+                    val unlocked = myList != null && pHas && partnerList != null
+                    add(
+                        QuizPackResult(
+                            packId = o.getString("packId"),
+                            myAnswers = myList,
+                            partnerHasSubmitted = pHas,
+                            partnerAnswers = if (unlocked) partnerList else null
+                        )
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
     companion object {
         private const val PREFS_NAME = "ikapp_state"
         private const val KEY_ONBOARDING = "onboarding_done"
@@ -2204,6 +2783,11 @@ class LocalIkappRepository(
         private const val KEY_LAST_PHOTOS_LATEST_AT = "p2_last_photos_ts"
         private const val KEY_VOICE_NOTES = "p2_voice_notes_json"
         private const val KEY_CUSTOM_QUESTIONS = "p2_custom_questions_json"
+        private const val KEY_COMPANION = "p3_companion_json"
+        private const val KEY_BUCKET_ITEMS = "p3_bucket_json"
+        private const val KEY_TIME_CAPSULES = "p3_capsules_json"
+        private const val KEY_CAPSULE_BODIES = "p3_capsule_bodies_json"
+        private const val KEY_QUIZ_RESULTS = "p3_quizzes_json"
         private const val PAIRING_TTL_MILLIS = 15L * 60L * 1000L
     }
 }

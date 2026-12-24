@@ -202,6 +202,63 @@ data class CustomQuestionItem(
     val isUnlocked: Boolean get() = myAnswer != null && partnerHasAnswered && partnerAnswer != null
 }
 
+enum class CompanionType(val label: String, val emoji: String, val actionLabel: String) {
+    PLANT("Bitki", "🌱", "Sula"),
+    CAT("Kedi", "🐱", "Besle")
+}
+
+data class CoupleCompanionState(
+    val companionType: CompanionType = CompanionType.PLANT,
+    val name: String = "Minik Filiz",
+    val streakDays: Int = 1,
+    val bestStreak: Int = 1,
+    val carePoints: Int = 10,
+    val stage: Int = 1,
+    val health: Int = 100,
+    val caredByMeToday: Boolean = false,
+    val caredByPartnerToday: Boolean = false,
+    val lastInteractionAtMillis: Long = 0L
+)
+
+enum class BucketCategory(val label: String, val emoji: String) {
+    MEETING("Buluşunca", "📍"),
+    WATCH("Film & Dizi", "🎬"),
+    FOOD("Yemek & Kafe", "☕"),
+    DREAM("Hayaller", "✨")
+}
+
+data class BucketListItem(
+    val id: String,
+    val title: String,
+    val category: BucketCategory,
+    val isCompleted: Boolean = false,
+    val createdByName: String = "",
+    val completedByName: String? = null,
+    val createdAtMillis: Long = 0L,
+    val completedAtMillis: Long? = null
+)
+
+data class TimeCapsuleItem(
+    val id: String,
+    val senderName: String,
+    val isMine: Boolean,
+    val title: String,
+    val moodEmoji: String = "💌",
+    val unlockAtMillis: Long,
+    val createdAtMillis: Long,
+    val isUnlocked: Boolean,
+    val openedBody: String? = null
+)
+
+data class QuizPackResult(
+    val packId: String,
+    val myAnswers: List<Int>?,
+    val partnerHasSubmitted: Boolean,
+    val partnerAnswers: List<Int>?
+) {
+    val isUnlocked: Boolean get() = myAnswers != null && partnerHasSubmitted && partnerAnswers != null
+}
+
 data class IkappUiState(
     val hasSeenOnboarding: Boolean = false,
     val apiBaseUrl: String = "",
@@ -215,6 +272,10 @@ data class IkappUiState(
     val todayQuestion: DailyQuestionState? = null,
     val questionHistory: List<DailyQuestionHistoryItem> = emptyList(),
     val customQuestions: List<CustomQuestionItem> = emptyList(),
+    val companion: CoupleCompanionState? = null,
+    val bucketItems: List<BucketListItem> = emptyList(),
+    val timeCapsules: List<TimeCapsuleItem> = emptyList(),
+    val quizResults: List<QuizPackResult> = emptyList(),
     val latestDoodle: DoodleItem? = null,
     val latestNudge: NudgeItem? = null,
     val todayNudgeCount: Int = 0,

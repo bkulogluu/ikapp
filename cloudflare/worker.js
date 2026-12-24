@@ -12,6 +12,10 @@ const MAX_MEDIA_BASE64_LEN = 350_000;
 const NUDGE_COOLDOWN_MS = 3_000;
 const ALLOWED_EVENT_TYPES = new Set(["MEETING", "ANNIVERSARY", "BIRTHDAY", "CUSTOM"]);
 const ALLOWED_MOODS = new Set(["HAPPY", "MISSING_YOU", "IN_LOVE", "TIRED", "EXCITED", "CALM"]);
+const ALLOWED_COMPANION_TYPES = new Set(["PLANT", "CAT"]);
+const ALLOWED_BUCKET_CATEGORIES = new Set(["MEETING", "WATCH", "FOOD", "DREAM"]);
+const DAY_MS = 86_400_000;
+const COMPANION_GRACE_MS = 36 * 3_600_000;
 
 function json(data, status = 200) {
   return new Response(JSON.stringify(data), {
@@ -284,6 +288,10 @@ async function buildCoupleState(env, me, dateKey) {
   }
 
   const customQuestions = await buildCustomQuestions(env, me.couple_id, me.device_token);
+  const companion = await ensureAndMapCompanion(env, me.couple_id, me.role, dateKey, now);
+  const bucketItems = await buildBucketItems(env, me.couple_id);
+  const timeCapsules = await buildTimeCapsules(env, me.couple_id, me.device_token, now);
+  const quizResults = await buildQuizResults(env, me.couple_id, me.device_token);
 
   return {
     couple: {
@@ -326,8 +334,153 @@ async function buildCoupleState(env, me, dateKey) {
     },
     favoritePhotoIds: favPhotoIds,
     voiceNotes: (voiceNoteRows.results || []).map((r) => mapVoiceNoteMeta(r, me.device_token, now, favVoiceSet)),
-    customQuestions
+    customQuestions,
+    companion,
+    bucketItems,
+    timeCapsules,
+    quizResults
   };
+}
+
+function computeDecayedHealth(health, lastInteractionAt, now) {
+  const safe = Math.max(15, Math.min(100, Number(health) || 100));
+  if (!lastInteractionAt || lastInteractionAt <= 0) return safe;
+  const elapsed = now - lastInteractionAt;
+  if (elapsed <= COMPANION_GRACE_MS) return safe;
+  const overdueDays = Math.floor((elapsed - COMPANION_GRACE_MS) / DAY_MS) + 1;
+  return Math.max(15, Math.min(100, safe - overdueDays * 15));
+}
+
+function stageForCarePoints(points) {
+  const p = Number(points) || 0;
+  if (p < 50) return 1;
+  if (p < 140) return 2;
+  if (p < 280) return 3;
+  return 4;
+}
+
+function isConsecutiveDateKey(prevKey, currKey) {
+  if (!prevKey || !currKey || prevKey === currKey) return false;
+  const prevMs = Date.parse(`${prevKey}T00:00:00Z`);
+  const currMs = Date.parse(`${currKey}T00:00:00Z`);
+  if (!Number.isFinite(prevMs) || !Number.isFinite(currMs)) return false;
+  return currMs - prevMs === DAY_MS;
+}
+
+function mapCompanionRow(row, myRole, dateKey, now) {
+  const decayedHealth = computeDecayedHealth(row.health, row.last_interaction_at, now);
+  const caredA = row.last_care_a_date === dateKey;
+  const caredB = row.last_care_b_date === dateKey;
+  const caredByMeToday = myRole === "a" ? caredA : caredB;
+  const caredByPartnerToday = myRole === "a" ? caredB : caredA;
+  return {
+    companionType: ALLOWED_COMPANION_TYPES.has(row.companion_type) ? row.companion_type : "PLANT",
+    name: row.name || "Minik Filiz",
+    streakDays: row.streak_days || 1,
+    bestStreak: row.best_streak || 1,
+    carePoints: row.care_points || 0,
+    stage: stageForCarePoints(row.care_points || 0),
+    health: decayedHealth,
+    caredByMeToday,
+    caredByPartnerToday,
+    lastInteractionAt: row.last_interaction_at || now
+  };
+}
+
+async function ensureAndMapCompanion(env, coupleId, myRole, dateKey, now) {
+  let row = await env.DB.prepare("SELECT * FROM couple_companions WHERE couple_id = ?")
+    .bind(coupleId)
+    .first();
+  if (!row) {
+    await env.DB.prepare(
+      "INSERT OR IGNORE INTO couple_companions (couple_id, companion_type, name, streak_days, best_streak, care_points, health, last_streak_date, last_care_a_date, last_care_b_date, last_interaction_at, updated_at) VALUES (?, 'PLANT', 'Minik Filiz', 1, 1, 10, 100, NULL, NULL, NULL, ?, ?)"
+    ).bind(coupleId, now, now).run();
+    row = await env.DB.prepare("SELECT * FROM couple_companions WHERE couple_id = ?")
+      .bind(coupleId)
+      .first();
+  }
+  return mapCompanionRow(row, myRole, dateKey, now);
+}
+
+function mapBucketRow(row) {
+  return {
+    id: row.id,
+    title: row.title,
+    category: ALLOWED_BUCKET_CATEGORIES.has(row.category) ? row.category : "MEETING",
+    isCompleted: row.is_completed === 1,
+    createdByName: row.created_by_name || "",
+    completedByName: row.completed_by_name || null,
+    createdAt: row.created_at,
+    completedAt: row.completed_at || null
+  };
+}
+
+async function buildBucketItems(env, coupleId) {
+  const res = await env.DB.prepare(
+    "SELECT id, title, category, is_completed, created_by_name, completed_by_name, created_at, completed_at FROM bucket_items WHERE couple_id = ? ORDER BY is_completed ASC, created_at DESC LIMIT 80"
+  ).bind(coupleId).all();
+  return (res.results || []).map(mapBucketRow);
+}
+
+async function buildTimeCapsules(env, coupleId, myToken, now) {
+  // Güvenlik: Kapsül içeriği (body) /state içinde ASLA döndürülmez!
+  const res = await env.DB.prepare(
+    "SELECT id, device_token, sender_name, title, mood_emoji, unlock_at, created_at FROM time_capsules WHERE couple_id = ? ORDER BY unlock_at ASC LIMIT 30"
+  ).bind(coupleId).all();
+  return (res.results || []).map((r) => ({
+    id: r.id,
+    senderName: r.sender_name,
+    isMine: r.device_token === myToken,
+    title: r.title,
+    moodEmoji: r.mood_emoji || "💌",
+    unlockAt: r.unlock_at,
+    createdAt: r.created_at,
+    isUnlocked: now >= r.unlock_at
+  }));
+}
+
+function parseAnswersJson(raw) {
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return null;
+    return parsed.map((n) => Math.max(0, Math.min(3, Number(n) || 0)));
+  } catch {
+    return null;
+  }
+}
+
+async function buildQuizResults(env, coupleId, myToken) {
+  const res = await env.DB.prepare(
+    "SELECT pack_id, device_token, answers_json, submitted_at FROM quiz_submissions WHERE couple_id = ?"
+  ).bind(coupleId).all();
+  const byPack = new Map();
+  for (const r of res.results || []) {
+    if (!byPack.has(r.pack_id)) byPack.set(r.pack_id, {});
+    const bucket = byPack.get(r.pack_id);
+    const arr = parseAnswersJson(r.answers_json);
+    if (!arr) continue;
+    if (r.device_token === myToken) {
+      bucket.myAnswers = arr;
+      bucket.mySubmittedAt = r.submitted_at;
+    } else {
+      bucket.partnerAnswers = arr;
+      bucket.partnerSubmittedAt = r.submitted_at;
+    }
+  }
+  const out = [];
+  for (const [packId, b] of byPack.entries()) {
+    const myAnswers = b.myAnswers || null;
+    const partnerHasSubmitted = Boolean(b.partnerAnswers);
+    const isUnlocked = Boolean(myAnswers && partnerHasSubmitted);
+    out.push({
+      packId,
+      myAnswers,
+      partnerHasSubmitted,
+      isUnlocked,
+      partnerAnswers: isUnlocked ? b.partnerAnswers : null
+    });
+  }
+  return out;
 }
 
 export default {
@@ -925,6 +1078,213 @@ export default {
           latestCustomQuestion: q
             ? { id: q.id, isMine: q.device_token === me.device_token, creatorName: q.creator_name, questionText: q.question_text, createdAt: q.created_at }
             : null
+        });
+      }
+
+      // =====================================================================
+      // Faz 3 — Oyunlaştırma & Ortak Alanlar
+      // =====================================================================
+
+      // 25) Sanal Bitki / Kedi günlük bakım + Streak
+      if (path === "/companion/care" && request.method === "POST") {
+        const body = await request.json().catch(() => ({}));
+        const dateKey = cleanDateKey(body.dateKey);
+        await ensureAndMapCompanion(env, me.couple_id, me.role, dateKey, now);
+        const row = await env.DB.prepare("SELECT * FROM couple_companions WHERE couple_id = ?")
+          .bind(me.couple_id)
+          .first();
+
+        const caredA = row.last_care_a_date === dateKey;
+        const caredB = row.last_care_b_date === dateKey;
+        const caredByMeToday = me.role === "a" ? caredA : caredB;
+        const caredByPartnerToday = me.role === "a" ? caredB : caredA;
+        if (caredByMeToday) {
+          return json({ error: "Bugün bakımını zaten yaptın! Yarın tekrar gel ♡" }, 400);
+        }
+
+        let newStreak = row.streak_days || 1;
+        if (row.last_streak_date === dateKey) {
+          // Aynı gün partner zaten bakım yaptı — streak korunur
+        } else if (isConsecutiveDateKey(row.last_streak_date, dateKey)) {
+          newStreak = (row.streak_days || 0) + 1;
+        } else {
+          newStreak = 1;
+        }
+        const bestStreak = Math.max(row.best_streak || 1, newStreak);
+        const bonus = caredByPartnerToday ? 10 : 0;
+        const newPoints = (row.care_points || 0) + 15 + bonus;
+        const decayed = computeDecayedHealth(row.health, row.last_interaction_at, now);
+        const newHealth = Math.min(100, decayed + 25);
+        const newCareA = me.role === "a" ? dateKey : row.last_care_a_date;
+        const newCareB = me.role === "b" ? dateKey : row.last_care_b_date;
+
+        await env.DB.prepare(
+          "UPDATE couple_companions SET streak_days = ?, best_streak = ?, care_points = ?, health = ?, last_streak_date = ?, last_care_a_date = ?, last_care_b_date = ?, last_interaction_at = ?, updated_at = ? WHERE couple_id = ?"
+        ).bind(newStreak, bestStreak, newPoints, newHealth, dateKey, newCareA, newCareB, now, now, me.couple_id).run();
+
+        const updated = await env.DB.prepare("SELECT * FROM couple_companions WHERE couple_id = ?")
+          .bind(me.couple_id)
+          .first();
+        return json({ companion: mapCompanionRow(updated, me.role, dateKey, now) });
+      }
+
+      // 26) Sanal Bitki / Kedi tür veya isim güncelle
+      if (path === "/companion/config" && request.method === "PUT") {
+        const body = await request.json().catch(() => ({}));
+        const dateKey = cleanDateKey(body.dateKey);
+        const rawType = String(body.companionType || "PLANT").toUpperCase();
+        const companionType = ALLOWED_COMPANION_TYPES.has(rawType) ? rawType : "PLANT";
+        const name = String(body.name || "").trim().slice(0, 24);
+        if (name.length < 2) {
+          return json({ error: "İsim en az 2 karakter olmalı." }, 400);
+        }
+        await ensureAndMapCompanion(env, me.couple_id, me.role, dateKey, now);
+        await env.DB.prepare(
+          "UPDATE couple_companions SET companion_type = ?, name = ?, updated_at = ? WHERE couple_id = ?"
+        ).bind(companionType, name, now, me.couple_id).run();
+        const updated = await env.DB.prepare("SELECT * FROM couple_companions WHERE couple_id = ?")
+          .bind(me.couple_id)
+          .first();
+        return json({ companion: mapCompanionRow(updated, me.role, dateKey, now) });
+      }
+
+      // 27) Ortak yapılacaklar (Bucket List) ekle
+      if (path === "/bucket" && request.method === "POST") {
+        const body = await request.json().catch(() => ({}));
+        const title = String(body.title || "").trim().slice(0, 120);
+        if (title.length < 2) {
+          return json({ error: "Madde en az 2 karakter olmalı." }, 400);
+        }
+        const rawCat = String(body.category || "MEETING").toUpperCase();
+        const category = ALLOWED_BUCKET_CATEGORIES.has(rawCat) ? rawCat : "MEETING";
+        const id = crypto.randomUUID();
+        await env.DB.prepare(
+          "INSERT INTO bucket_items (id, couple_id, title, category, is_completed, created_by, created_by_name, completed_by_name, created_at, completed_at) VALUES (?, ?, ?, ?, 0, ?, ?, NULL, ?, NULL)"
+        ).bind(id, me.couple_id, title, category, me.device_token, me.display_name, now).run();
+        const row = await env.DB.prepare(
+          "SELECT id, title, category, is_completed, created_by_name, completed_by_name, created_at, completed_at FROM bucket_items WHERE id = ?"
+        ).bind(id).first();
+        return json({ item: mapBucketRow(row) });
+      }
+
+      // 28) Bucket List tamamlandı / geri al
+      const bucketToggleMatch = path.match(/^\/bucket\/([^/]+)\/toggle$/);
+      if (bucketToggleMatch && request.method === "POST") {
+        const itemId = bucketToggleMatch[1];
+        const row = await env.DB.prepare(
+          "SELECT * FROM bucket_items WHERE id = ? AND couple_id = ?"
+        ).bind(itemId, me.couple_id).first();
+        if (!row) return json({ error: "Kayıt bulunamadı." }, 404);
+        const nextDone = row.is_completed === 1 ? 0 : 1;
+        await env.DB.prepare(
+          "UPDATE bucket_items SET is_completed = ?, completed_by_name = ?, completed_at = ? WHERE id = ? AND couple_id = ?"
+        ).bind(nextDone, nextDone === 1 ? me.display_name : null, nextDone === 1 ? now : null, itemId, me.couple_id).run();
+        const updated = await env.DB.prepare(
+          "SELECT id, title, category, is_completed, created_by_name, completed_by_name, created_at, completed_at FROM bucket_items WHERE id = ?"
+        ).bind(itemId).first();
+        return json({ item: mapBucketRow(updated) });
+      }
+
+      // 29) Bucket List madde sil
+      const bucketDeleteMatch = path.match(/^\/bucket\/([^/]+)$/);
+      if (bucketDeleteMatch && request.method === "DELETE") {
+        await env.DB.prepare(
+          "DELETE FROM bucket_items WHERE id = ? AND couple_id = ?"
+        ).bind(bucketDeleteMatch[1], me.couple_id).run();
+        return json({ ok: true });
+      }
+
+      // 30) Zaman Kapsülü mektup oluştur (body asla metadata içinde dönmez!)
+      if (path === "/capsules" && request.method === "POST") {
+        const body = await request.json().catch(() => ({}));
+        const title = String(body.title || "").trim().slice(0, 80);
+        const letterBody = String(body.body || "").trim().slice(0, 2000);
+        const moodEmoji = String(body.moodEmoji || "💌").trim().slice(0, 8) || "💌";
+        const unlockAt = Number(body.unlockAt);
+        if (title.length < 2) return json({ error: "Başlık en az 2 karakter olmalı." }, 400);
+        if (letterBody.length < 5) return json({ error: "Mektup en az 5 karakter olmalı." }, 400);
+        if (!Number.isFinite(unlockAt) || unlockAt <= now + 60_000) {
+          return json({ error: "Açılış tarihi gelecekte olmalı." }, 400);
+        }
+        const id = crypto.randomUUID();
+        await env.DB.prepare(
+          "INSERT INTO time_capsules (id, couple_id, device_token, sender_name, title, body, mood_emoji, unlock_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
+        ).bind(id, me.couple_id, me.device_token, me.display_name, title, letterBody, moodEmoji, Math.floor(unlockAt), now).run();
+        return json({
+          capsule: {
+            id,
+            senderName: me.display_name,
+            isMine: true,
+            title,
+            moodEmoji,
+            unlockAt: Math.floor(unlockAt),
+            createdAt: now,
+            isUnlocked: now >= Math.floor(unlockAt)
+          }
+        });
+      }
+
+      // 31) Zaman Kapsülü aç (sunucu tarafı sıkı tarih kilidi — HTTP 423)
+      const capsuleMatch = path.match(/^\/capsules\/([^/]+)$/);
+      if (capsuleMatch && request.method === "GET") {
+        const row = await env.DB.prepare(
+          "SELECT id, sender_name, title, body, mood_emoji, unlock_at, created_at FROM time_capsules WHERE id = ? AND couple_id = ?"
+        ).bind(capsuleMatch[1], me.couple_id).first();
+        if (!row) return json({ error: "Kapsül bulunamadı." }, 404);
+        if (now < row.unlock_at) {
+          return json(
+            {
+              error: "Bu mektup kapsülü henüz açılma tarihine ulaşmadı.",
+              unlockAt: row.unlock_at
+            },
+            423
+          );
+        }
+        return json({
+          id: row.id,
+          senderName: row.sender_name,
+          title: row.title,
+          body: row.body,
+          moodEmoji: row.mood_emoji || "💌",
+          unlockAt: row.unlock_at,
+          createdAt: row.created_at
+        });
+      }
+
+      // 32) Kendi oluşturduğun kapsülü sil
+      if (capsuleMatch && request.method === "DELETE") {
+        await env.DB.prepare(
+          "DELETE FROM time_capsules WHERE id = ? AND couple_id = ? AND device_token = ?"
+        ).bind(capsuleMatch[1], me.couple_id, me.device_token).run();
+        return json({ ok: true });
+      }
+
+      // 33) İlişki Testi cevaplarını gönder (ikisi de çözmeden partnerAnswers gizli kalır!)
+      const quizSubmitMatch = path.match(/^\/quizzes\/([^/]+)\/submit$/);
+      if (quizSubmitMatch && request.method === "POST") {
+        const packId = quizSubmitMatch[1];
+        const body = await request.json().catch(() => ({}));
+        if (!Array.isArray(body.answers) || body.answers.length !== 5) {
+          return json({ error: "Lütfen tüm 5 soruyu yanıtla." }, 400);
+        }
+        const answers = body.answers.map((v) => Math.max(0, Math.min(3, Math.floor(Number(v) || 0))));
+        await env.DB.prepare(
+          "INSERT INTO quiz_submissions (couple_id, pack_id, device_token, answers_json, submitted_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(couple_id, pack_id, device_token) DO UPDATE SET answers_json = excluded.answers_json, submitted_at = excluded.submitted_at"
+        ).bind(me.couple_id, packId, me.device_token, JSON.stringify(answers), now).run();
+
+        const partnerRow = await env.DB.prepare(
+          "SELECT answers_json FROM quiz_submissions WHERE couple_id = ? AND pack_id = ? AND device_token <> ? LIMIT 1"
+        ).bind(me.couple_id, packId, me.device_token).first();
+        const partnerArr = partnerRow ? parseAnswersJson(partnerRow.answers_json) : null;
+        const isUnlocked = Boolean(partnerArr);
+        return json({
+          result: {
+            packId,
+            myAnswers: answers,
+            partnerHasSubmitted: isUnlocked,
+            isUnlocked,
+            partnerAnswers: isUnlocked ? partnerArr : null
+          }
         });
       }
 

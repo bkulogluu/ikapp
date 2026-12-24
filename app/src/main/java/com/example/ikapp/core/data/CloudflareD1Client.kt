@@ -1,7 +1,9 @@
 package com.example.ikapp.core.data
 
+import com.example.ikapp.core.model.BucketCategory
 import com.example.ikapp.core.model.CityPreset
 import com.example.ikapp.core.model.CityPresets
+import com.example.ikapp.core.model.CompanionType
 import com.example.ikapp.core.model.CountdownEvent
 import com.example.ikapp.core.model.CountdownEventType
 import com.example.ikapp.core.model.MoodType
@@ -122,7 +124,64 @@ data class D1CoupleStateDto(
     val photosLatestAt: Long = 0L,
     val favoritePhotoIds: Set<String> = emptySet(),
     val voiceNotes: List<D1VoiceNoteMetaDto> = emptyList(),
-    val customQuestions: List<D1CustomQuestionDto> = emptyList()
+    val customQuestions: List<D1CustomQuestionDto> = emptyList(),
+    val companion: D1CompanionDto? = null,
+    val bucketItems: List<D1BucketItemDto> = emptyList(),
+    val timeCapsules: List<D1TimeCapsuleDto> = emptyList(),
+    val quizResults: List<D1QuizResultDto> = emptyList()
+)
+
+data class D1CompanionDto(
+    val companionType: CompanionType,
+    val name: String,
+    val streakDays: Int,
+    val bestStreak: Int,
+    val carePoints: Int,
+    val stage: Int,
+    val health: Int,
+    val caredByMeToday: Boolean,
+    val caredByPartnerToday: Boolean,
+    val lastInteractionAt: Long
+)
+
+data class D1BucketItemDto(
+    val id: String,
+    val title: String,
+    val category: BucketCategory,
+    val isCompleted: Boolean,
+    val createdByName: String,
+    val completedByName: String?,
+    val createdAt: Long,
+    val completedAt: Long?
+)
+
+data class D1TimeCapsuleDto(
+    val id: String,
+    val senderName: String,
+    val isMine: Boolean,
+    val title: String,
+    val moodEmoji: String,
+    val unlockAt: Long,
+    val createdAt: Long,
+    val isUnlocked: Boolean
+)
+
+data class D1OpenedCapsuleDto(
+    val id: String,
+    val senderName: String,
+    val title: String,
+    val body: String,
+    val moodEmoji: String,
+    val unlockAt: Long,
+    val createdAt: Long
+)
+
+data class D1QuizResultDto(
+    val packId: String,
+    val myAnswers: List<Int>?,
+    val partnerHasSubmitted: Boolean,
+    val isUnlocked: Boolean,
+    val partnerAnswers: List<Int>?
 )
 
 data class D1PulsePhotoDto(
@@ -648,6 +707,158 @@ class CloudflareD1Client {
         }
     }
 
+    // ---- Faz 3 API Metotları ----
+
+    suspend fun careCompanion(
+        baseUrl: String,
+        token: String,
+        dateKey: String
+    ): RepoResult<D1CompanionDto> = withContext(Dispatchers.IO) {
+        val body = JSONObject().apply { put("dateKey", dateKey) }
+        when (val res = request("POST", "$baseUrl/companion/care", token = token, body = body)) {
+            is RepoResult.Error -> res
+            is RepoResult.Success -> runCatching {
+                RepoResult.Success(D1JsonParser.parseCompanion(res.data.getJSONObject("companion")))
+            }.getOrElse { RepoResult.Error("Bakım kaydedilemedi.") }
+        }
+    }
+
+    suspend fun updateCompanionConfig(
+        baseUrl: String,
+        token: String,
+        companionType: CompanionType,
+        name: String,
+        dateKey: String
+    ): RepoResult<D1CompanionDto> = withContext(Dispatchers.IO) {
+        val body = JSONObject().apply {
+            put("companionType", companionType.name)
+            put("name", name)
+            put("dateKey", dateKey)
+        }
+        when (val res = request("PUT", "$baseUrl/companion/config", token = token, body = body)) {
+            is RepoResult.Error -> res
+            is RepoResult.Success -> runCatching {
+                RepoResult.Success(D1JsonParser.parseCompanion(res.data.getJSONObject("companion")))
+            }.getOrElse { RepoResult.Error("Ayarlar kaydedilemedi.") }
+        }
+    }
+
+    suspend fun createBucketItem(
+        baseUrl: String,
+        token: String,
+        title: String,
+        category: BucketCategory
+    ): RepoResult<D1BucketItemDto> = withContext(Dispatchers.IO) {
+        val body = JSONObject().apply {
+            put("title", title)
+            put("category", category.name)
+        }
+        when (val res = request("POST", "$baseUrl/bucket", token = token, body = body)) {
+            is RepoResult.Error -> res
+            is RepoResult.Success -> runCatching {
+                RepoResult.Success(D1JsonParser.parseBucketItem(res.data.getJSONObject("item")))
+            }.getOrElse { RepoResult.Error("Liste maddesi eklenemedi.") }
+        }
+    }
+
+    suspend fun toggleBucketItem(
+        baseUrl: String,
+        token: String,
+        itemId: String
+    ): RepoResult<D1BucketItemDto> = withContext(Dispatchers.IO) {
+        when (val res = request("POST", "$baseUrl/bucket/$itemId/toggle", token = token, body = JSONObject())) {
+            is RepoResult.Error -> res
+            is RepoResult.Success -> runCatching {
+                RepoResult.Success(D1JsonParser.parseBucketItem(res.data.getJSONObject("item")))
+            }.getOrElse { RepoResult.Error("Durum güncellenemedi.") }
+        }
+    }
+
+    suspend fun deleteBucketItem(
+        baseUrl: String,
+        token: String,
+        itemId: String
+    ): RepoResult<Unit> = withContext(Dispatchers.IO) {
+        when (val res = request("DELETE", "$baseUrl/bucket/$itemId", token = token, body = null)) {
+            is RepoResult.Error -> res
+            is RepoResult.Success -> RepoResult.Success(Unit)
+        }
+    }
+
+    suspend fun createTimeCapsule(
+        baseUrl: String,
+        token: String,
+        title: String,
+        bodyText: String,
+        moodEmoji: String,
+        unlockAtMillis: Long
+    ): RepoResult<D1TimeCapsuleDto> = withContext(Dispatchers.IO) {
+        val body = JSONObject().apply {
+            put("title", title)
+            put("body", bodyText)
+            put("moodEmoji", moodEmoji)
+            put("unlockAt", unlockAtMillis)
+        }
+        when (val res = request("POST", "$baseUrl/capsules", token = token, body = body)) {
+            is RepoResult.Error -> res
+            is RepoResult.Success -> runCatching {
+                RepoResult.Success(D1JsonParser.parseTimeCapsule(res.data.getJSONObject("capsule")))
+            }.getOrElse { RepoResult.Error("Mektup kapsülü oluşturulamadı.") }
+        }
+    }
+
+    suspend fun openTimeCapsule(
+        baseUrl: String,
+        token: String,
+        capsuleId: String
+    ): RepoResult<D1OpenedCapsuleDto> = withContext(Dispatchers.IO) {
+        when (val res = request("GET", "$baseUrl/capsules/$capsuleId", token = token, body = null)) {
+            is RepoResult.Error -> res
+            is RepoResult.Success -> runCatching {
+                val o = res.data
+                RepoResult.Success(
+                    D1OpenedCapsuleDto(
+                        id = o.getString("id"),
+                        senderName = o.optString("senderName", "Eşin"),
+                        title = o.optString("title", "Mektup"),
+                        body = o.getString("body"),
+                        moodEmoji = o.optString("moodEmoji", "💌"),
+                        unlockAt = o.optLong("unlockAt", 0L),
+                        createdAt = o.optLong("createdAt", 0L)
+                    )
+                )
+            }.getOrElse { RepoResult.Error("Mektup açılamadı.") }
+        }
+    }
+
+    suspend fun deleteTimeCapsule(
+        baseUrl: String,
+        token: String,
+        capsuleId: String
+    ): RepoResult<Unit> = withContext(Dispatchers.IO) {
+        when (val res = request("DELETE", "$baseUrl/capsules/$capsuleId", token = token, body = null)) {
+            is RepoResult.Error -> res
+            is RepoResult.Success -> RepoResult.Success(Unit)
+        }
+    }
+
+    suspend fun submitQuizAnswers(
+        baseUrl: String,
+        token: String,
+        packId: String,
+        answers: List<Int>
+    ): RepoResult<D1QuizResultDto> = withContext(Dispatchers.IO) {
+        val body = JSONObject().apply {
+            put("answers", JSONArray(answers))
+        }
+        when (val res = request("POST", "$baseUrl/quizzes/$packId/submit", token = token, body = body)) {
+            is RepoResult.Error -> res
+            is RepoResult.Success -> runCatching {
+                RepoResult.Success(D1JsonParser.parseQuizResult(res.data.getJSONObject("result")))
+            }.getOrElse { RepoResult.Error("Test cevapları gönderilemedi.") }
+        }
+    }
+
     private fun request(
         method: String,
         fullUrl: String,
@@ -705,6 +916,10 @@ object D1JsonParser {
         val nudgeObj = if (obj.isNull("latestNudge")) null else obj.optJSONObject("latestNudge")
         val voiceNotesArr = obj.optJSONArray("voiceNotes") ?: JSONArray()
         val customQuestionsArr = obj.optJSONArray("customQuestions") ?: JSONArray()
+        val companionObj = if (obj.isNull("companion")) null else obj.optJSONObject("companion")
+        val bucketArr = obj.optJSONArray("bucketItems") ?: JSONArray()
+        val capsulesArr = obj.optJSONArray("timeCapsules") ?: JSONArray()
+        val quizzesArr = obj.optJSONArray("quizResults") ?: JSONArray()
         val favPhotosArr = obj.optJSONArray("favoritePhotoIds") ?: JSONArray()
         val favPhotoIds = buildSet {
             for (i in 0 until favPhotosArr.length()) {
@@ -743,7 +958,82 @@ object D1JsonParser {
                 for (i in 0 until customQuestionsArr.length()) {
                     add(parseCustomQuestion(customQuestionsArr.getJSONObject(i)))
                 }
+            },
+            companion = companionObj?.let { parseCompanion(it) },
+            bucketItems = buildList {
+                for (i in 0 until bucketArr.length()) {
+                    add(parseBucketItem(bucketArr.getJSONObject(i)))
+                }
+            },
+            timeCapsules = buildList {
+                for (i in 0 until capsulesArr.length()) {
+                    add(parseTimeCapsule(capsulesArr.getJSONObject(i)))
+                }
+            },
+            quizResults = buildList {
+                for (i in 0 until quizzesArr.length()) {
+                    add(parseQuizResult(quizzesArr.getJSONObject(i)))
+                }
             }
+        )
+    }
+
+    fun parseCompanion(o: JSONObject): D1CompanionDto {
+        val rawType = o.optString("companionType", CompanionType.PLANT.name)
+        val type = CompanionType.entries.firstOrNull { it.name == rawType } ?: CompanionType.PLANT
+        return D1CompanionDto(
+            companionType = type,
+            name = o.optString("name", "Minik Filiz"),
+            streakDays = o.optInt("streakDays", 1),
+            bestStreak = o.optInt("bestStreak", 1),
+            carePoints = o.optInt("carePoints", 10),
+            stage = o.optInt("stage", 1),
+            health = o.optInt("health", 100),
+            caredByMeToday = o.optBoolean("caredByMeToday", false),
+            caredByPartnerToday = o.optBoolean("caredByPartnerToday", false),
+            lastInteractionAt = o.optLong("lastInteractionAt", 0L)
+        )
+    }
+
+    fun parseBucketItem(o: JSONObject): D1BucketItemDto {
+        val rawCat = o.optString("category", BucketCategory.MEETING.name)
+        val cat = BucketCategory.entries.firstOrNull { it.name == rawCat } ?: BucketCategory.MEETING
+        return D1BucketItemDto(
+            id = o.getString("id"),
+            title = o.optString("title", ""),
+            category = cat,
+            isCompleted = o.optBoolean("isCompleted", false),
+            createdByName = o.optString("createdByName", ""),
+            completedByName = if (o.isNull("completedByName")) null else o.optString("completedByName").takeIf { it.isNotBlank() },
+            createdAt = o.optLong("createdAt", 0L),
+            completedAt = if (o.isNull("completedAt")) null else o.optLong("completedAt")
+        )
+    }
+
+    fun parseTimeCapsule(o: JSONObject): D1TimeCapsuleDto = D1TimeCapsuleDto(
+        id = o.getString("id"),
+        senderName = o.optString("senderName", "Eşin"),
+        isMine = o.optBoolean("isMine", false),
+        title = o.optString("title", "Mektup"),
+        moodEmoji = o.optString("moodEmoji", "💌"),
+        unlockAt = o.optLong("unlockAt", 0L),
+        createdAt = o.optLong("createdAt", 0L),
+        isUnlocked = o.optBoolean("isUnlocked", false)
+    )
+
+    fun parseQuizResult(o: JSONObject): D1QuizResultDto {
+        val myArr = if (o.isNull("myAnswers")) null else o.optJSONArray("myAnswers")
+        val partnerArr = if (o.isNull("partnerAnswers")) null else o.optJSONArray("partnerAnswers")
+        val myList = myArr?.let { a -> buildList { for (i in 0 until a.length()) add(a.optInt(i, 0)) } }
+        val partnerList = partnerArr?.let { a -> buildList { for (i in 0 until a.length()) add(a.optInt(i, 0)) } }
+        val partnerHas = o.optBoolean("partnerHasSubmitted", partnerList != null)
+        val unlocked = myList != null && partnerHas && partnerList != null
+        return D1QuizResultDto(
+            packId = o.getString("packId"),
+            myAnswers = myList,
+            partnerHasSubmitted = partnerHas,
+            isUnlocked = unlocked,
+            partnerAnswers = if (unlocked) partnerList else null
         )
     }
 

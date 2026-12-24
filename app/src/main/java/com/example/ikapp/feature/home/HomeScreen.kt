@@ -67,6 +67,7 @@ import com.example.ikapp.core.designsystem.GlassCard
 import com.example.ikapp.core.designsystem.IkappIcons
 import com.example.ikapp.core.designsystem.PillTextField
 import com.example.ikapp.core.model.CountdownEvent
+import com.example.ikapp.core.model.CoupleCompanionState
 import com.example.ikapp.core.model.CoupleInfo
 import com.example.ikapp.core.model.DailyQuestionState
 import com.example.ikapp.core.model.DoodleItem
@@ -75,6 +76,7 @@ import com.example.ikapp.core.model.UserProfile
 import com.example.ikapp.core.util.HapticAndNotificationHelper
 import com.example.ikapp.core.util.IkappFormatters
 import com.example.ikapp.feature.moments.MomentsSubTab
+import com.example.ikapp.feature.together.TogetherSubTab
 import com.example.ikapp.ui.theme.AccentLavender
 import com.example.ikapp.ui.theme.AccentMint
 import com.example.ikapp.ui.theme.ErrorRose
@@ -106,6 +108,8 @@ fun HomeScreen(
     onOpenCountdown: () -> Unit,
     onOpenDailyQuestion: () -> Unit,
     onOpenMoments: (MomentsSubTab) -> Unit,
+    companion: CoupleCompanionState?,
+    onOpenTogether: (TogetherSubTab) -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -740,6 +744,87 @@ fun HomeScreen(
                 title = "Sesli Not",
                 subtitle = "Zaman ayarlı",
                 onClick = { onOpenMoments(MomentsSubTab.VOICE) },
+                modifier = Modifier.weight(1f)
+            )
+        }
+
+        // Faz 3 — İlişki Streak'i & Ortak Bitki/Kedi Kartı
+        val comp = companion ?: CoupleCompanionState()
+        GlassCard(
+            cornerRadius = 26.dp,
+            onClick = { onOpenTogether(TogetherSubTab.COMPANION) },
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(52.dp)
+                        .clip(CircleShape)
+                        .background(if (comp.health < 40) Color(0xFFFBE2E6) else AccentMint),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(text = comp.companionType.emoji, fontSize = 24.sp)
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(text = comp.name, style = MaterialTheme.typography.titleMedium)
+                        CategoryChipBadge(
+                            label = "🔥 ${comp.streakDays} gün",
+                            backgroundColor = PrimaryCoralSoft,
+                            contentColor = PrimaryCoral
+                        )
+                    }
+                    Text(
+                        text = if (comp.caredByMeToday) {
+                            "Bugünkü bakım tamam • Sağlık %${comp.health}"
+                        } else {
+                            "Bugün ${comp.companionType.actionLabel.lowercase()}mayı unutma! • Sağlık %${comp.health}"
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Icon(
+                    imageVector = IkappIcons.ChevronRight,
+                    contentDescription = null,
+                    tint = InkSecondary,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+
+        // Faz 3 Hızlı Erişim Kartları
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            QuickActionCard(
+                icon = IkappIcons.Sparkles,
+                title = "Karar Çarkı",
+                subtitle = "Ortak liste",
+                onClick = { onOpenTogether(TogetherSubTab.WHEEL) },
+                modifier = Modifier.weight(1f)
+            )
+            QuickActionCard(
+                icon = IkappIcons.Mail,
+                title = "Kapsül",
+                subtitle = "Mektup mühürle",
+                onClick = { onOpenTogether(TogetherSubTab.CAPSULE) },
+                modifier = Modifier.weight(1f)
+            )
+            QuickActionCard(
+                icon = IkappIcons.Gift,
+                title = "Testler",
+                subtitle = "Uyumunu ölç",
+                onClick = { onOpenTogether(TogetherSubTab.QUIZ) },
                 modifier = Modifier.weight(1f)
             )
         }

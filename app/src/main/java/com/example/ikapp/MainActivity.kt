@@ -50,6 +50,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.ikapp.core.data.LocalIkappRepository
 import com.example.ikapp.core.designsystem.IkappIcons
 import com.example.ikapp.core.designsystem.PastelGradientBackground
@@ -66,6 +67,8 @@ import com.example.ikapp.feature.moments.MomentsSubTab
 import com.example.ikapp.feature.onboarding.OnboardingScreen
 import com.example.ikapp.feature.pairing.PairingScreen
 import com.example.ikapp.feature.settings.SettingsScreen
+import com.example.ikapp.feature.together.TogetherHubScreen
+import com.example.ikapp.feature.together.TogetherSubTab
 import com.example.ikapp.ui.theme.IkappTheme
 import com.example.ikapp.ui.theme.InkSecondary
 import com.example.ikapp.ui.theme.PrimaryCoral
@@ -79,6 +82,7 @@ private enum class MainTab(
 ) {
     HOME("Biz", IkappIcons.Home),
     MOMENTS("Anlık", IkappIcons.Sparkles),
+    TOGETHER("Oyun", IkappIcons.Gift),
     QUESTION("Soru", IkappIcons.MessageHeart),
     COUNTDOWN("Sayaç", IkappIcons.Calendar),
     SETTINGS("Ayarlar", IkappIcons.Settings)
@@ -151,6 +155,7 @@ private fun IkappRoot(
     val scope = rememberCoroutineScope()
     var activeTab by remember { mutableStateOf(MainTab.HOME) }
     var momentsSubTab by remember { mutableStateOf(MomentsSubTab.DOODLE) }
+    var togetherSubTab by remember { mutableStateOf(TogetherSubTab.COMPANION) }
     var showPinSetup by remember { mutableStateOf(false) }
 
     val notifPermLauncher = rememberLauncherForActivityResult(
@@ -306,6 +311,11 @@ private fun IkappRoot(
                                     momentsSubTab = sub
                                     activeTab = MainTab.MOMENTS
                                 },
+                                companion = state.companion,
+                                onOpenTogether = { sub ->
+                                    togetherSubTab = sub
+                                    activeTab = MainTab.TOGETHER
+                                },
                                 onOpenSettings = { activeTab = MainTab.SETTINGS }
                             )
 
@@ -328,6 +338,29 @@ private fun IkappRoot(
                                 onDeleteVoiceNote = repository::deleteVoiceNote,
                                 onToggleVoiceNoteFavorite = repository::toggleVoiceNoteFavorite,
                                 onSimulatePartnerVoiceNote = repository::simulatePartnerVoiceNote
+                            )
+
+                            MainTab.TOGETHER -> TogetherHubScreen(
+                                selectedTab = togetherSubTab,
+                                onSelectTab = { togetherSubTab = it },
+                                myName = user.displayName,
+                                partnerName = couple.partnerName,
+                                isRemoteMode = state.isRemoteMode,
+                                companion = state.companion,
+                                bucketItems = state.bucketItems,
+                                timeCapsules = state.timeCapsules,
+                                quizResults = state.quizResults,
+                                onCareCompanion = repository::careForCompanion,
+                                onUpdateCompanionConfig = repository::updateCompanionConfig,
+                                onSimulatePartnerCompanionCare = repository::simulatePartnerCompanionCare,
+                                onAddBucketItem = repository::addBucketItem,
+                                onToggleBucketItem = repository::toggleBucketItem,
+                                onDeleteBucketItem = repository::deleteBucketItem,
+                                onCreateTimeCapsule = repository::createTimeCapsule,
+                                onOpenTimeCapsule = repository::openTimeCapsule,
+                                onDeleteTimeCapsule = repository::deleteTimeCapsule,
+                                onSubmitQuizAnswers = repository::submitQuizAnswers,
+                                onSimulatePartnerQuizSubmission = repository::simulatePartnerQuizSubmission
                             )
 
                             MainTab.QUESTION -> DailyQuestionScreen(
@@ -406,7 +439,7 @@ private fun IkappRoot(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .navigationBarsPadding()
-                            .padding(horizontal = 16.dp, vertical = 14.dp)
+                            .padding(horizontal = 10.dp, vertical = 14.dp)
                     )
                 }
             }
@@ -457,7 +490,8 @@ private fun FloatingBottomNavBar(
                         text = tab.label,
                         style = MaterialTheme.typography.labelSmall.copy(
                             color = if (selected) PrimaryCoral else InkSecondary,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            fontSize = 10.sp
                         ),
                         maxLines = 1
                     )

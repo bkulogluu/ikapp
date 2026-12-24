@@ -1,10 +1,14 @@
 package com.example.ikapp
 
 import com.example.ikapp.core.data.BackendConfig
+import com.example.ikapp.core.data.CompanionPolicy
+import com.example.ikapp.core.data.CoupleQuizzesSeed
 import com.example.ikapp.core.data.D1JsonParser
 import com.example.ikapp.core.data.DailyAnswerLockPolicy
 import com.example.ikapp.core.data.NudgeCooldownPolicy
 import com.example.ikapp.core.data.PartnerNotificationPolicy
+import com.example.ikapp.core.data.QuizMatchPolicy
+import com.example.ikapp.core.data.TimeCapsulePolicy
 import com.example.ikapp.core.data.VoiceNoteLockPolicy
 import com.example.ikapp.core.model.HapticStrength
 import com.example.ikapp.core.security.PinCrypto
@@ -305,5 +309,41 @@ class IkappUnitTest {
         // 5) Adaptif yoklama aralıkları
         assertEquals(4_000L, PartnerNotificationPolicy.pollIntervalMillis(true))
         assertEquals(8_000L, PartnerNotificationPolicy.pollIntervalMillis(false))
+    }
+
+    @Test
+    fun phase3Policies_streakDecayCapsuleLockAndQuizMatch() {
+        // 1) Companion aşamaları
+        assertEquals(1, CompanionPolicy.stageForPoints(0))
+        assertEquals(1, CompanionPolicy.stageForPoints(49))
+        assertEquals(2, CompanionPolicy.stageForPoints(50))
+        assertEquals(3, CompanionPolicy.stageForPoints(140))
+        assertEquals(4, CompanionPolicy.stageForPoints(280))
+
+        // 2) Sağlık azalması: 24 saatte yok, 72 saatte azalma var, taban 15
+        val now = 1_700_000_000_000L
+        assertEquals(100, CompanionPolicy.computeDecayedHealth(100, now - 24L * 3_600_000L, now))
+        assertTrue(CompanionPolicy.computeDecayedHealth(100, now - 72L * 3_600_000L, now) < 100)
+        assertEquals(15, CompanionPolicy.computeDecayedHealth(30, now - 15L * 86_400_000L, now))
+
+        // 3) Ardışık gün kontrolü
+        assertTrue(CompanionPolicy.isConsecutiveDay("2026-12-22", "2026-12-23"))
+        assertFalse(CompanionPolicy.isConsecutiveDay("2026-12-23", "2026-12-23"))
+        assertFalse(CompanionPolicy.isConsecutiveDay("2026-12-20", "2026-12-23"))
+
+        // 4) Zaman kapsülü kilidi ve etiket
+        assertFalse(TimeCapsulePolicy.isUnlocked(now + 3_600_000L, now))
+        assertTrue(TimeCapsulePolicy.isUnlocked(now - 1_000L, now))
+        assertEquals("Açılmaya hazır ✨", TimeCapsulePolicy.remainingTimeLabel(now - 1_000L, now))
+
+        // 5) Quiz uyum yüzdesi & seed bütünlüğü
+        assertEquals(100, QuizMatchPolicy.computeMatchPercent(listOf(0, 1, 2, 3, 0), listOf(0, 1, 2, 3, 0)))
+        assertEquals(60, QuizMatchPolicy.computeMatchPercent(listOf(0, 1, 2, 3, 0), listOf(0, 1, 2, 0, 1)))
+        assertEquals(0, QuizMatchPolicy.computeMatchPercent(listOf(0, 0, 0, 0, 0), listOf(1, 1, 1, 1, 1)))
+        assertEquals(3, CoupleQuizzesSeed.packs.size)
+        CoupleQuizzesSeed.packs.forEach { pack ->
+            assertEquals(5, pack.questions.size)
+            pack.questions.forEach { q -> assertEquals(4, q.options.size) }
+        }
     }
 }
