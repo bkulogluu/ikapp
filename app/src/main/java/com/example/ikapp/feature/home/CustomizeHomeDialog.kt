@@ -1,0 +1,460 @@
+package com.example.ikapp.feature.home
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.example.ikapp.core.data.HomeCustomizationPolicy
+import com.example.ikapp.core.designsystem.GlassCard
+import com.example.ikapp.core.designsystem.IkappIcons
+import com.example.ikapp.core.designsystem.PastelGradientBackground
+import com.example.ikapp.core.designsystem.PillTextField
+import com.example.ikapp.core.model.HomeCustomization
+import com.example.ikapp.core.model.HomeSectionType
+import com.example.ikapp.core.model.HomeThemePreset
+import com.example.ikapp.ui.theme.InkPrimary
+import com.example.ikapp.ui.theme.InkSecondary
+import com.example.ikapp.ui.theme.SurfacePill
+
+@Composable
+fun CustomizeHomeDialog(
+    customization: HomeCustomization,
+    onUpdate: (HomeCustomization) -> Unit,
+    onReset: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val accentColor = Color(customization.themePreset.accentHex)
+    val softColor = Color(customization.themePreset.softHex)
+    val ordered = customization.normalizedOrder
+    val visibleCount = customization.visibleSections.size
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
+    ) {
+        PastelGradientBackground {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+            ) {
+                // Üst başlık
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Biz Ekranını Özelleştir",
+                            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold)
+                        )
+                        Text(
+                            text = "Kartları sırala, gizle/göster ve temanı seç",
+                            style = MaterialTheme.typography.bodySmall.copy(color = InkSecondary)
+                        )
+                    }
+                    Surface(
+                        onClick = onDismiss,
+                        shape = RoundedCornerShape(18.dp),
+                        color = accentColor
+                    ) {
+                        Text(
+                            text = "Tamam",
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold
+                            ),
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp)
+                        )
+                    }
+                }
+
+                // Kaydırılabilir özelleştirme gövdesi
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 20.dp)
+                        .padding(bottom = 20.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    // 1) Tema Rengi Seçimi
+                    GlassCard(
+                        cornerRadius = 24.dp,
+                        contentPadding = PaddingValues(16.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "Renk Teması",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = "Geri sayım kartı ve vurgu renklerini zevkinize göre değiştirin.",
+                            style = MaterialTheme.typography.bodySmall.copy(color = InkSecondary)
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            HomeThemePreset.entries.forEach { preset ->
+                                val selected = preset == customization.themePreset
+                                val start = Color(preset.gradientStartHex)
+                                val end = Color(preset.gradientEndHex)
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(18.dp))
+                                        .background(if (selected) Color(preset.softHex) else SurfacePill)
+                                        .border(
+                                            width = if (selected) 1.8.dp else 1.dp,
+                                            color = if (selected) start else Color.White,
+                                            shape = RoundedCornerShape(18.dp)
+                                        )
+                                        .clickable {
+                                            onUpdate(customization.copy(themePreset = preset))
+                                        }
+                                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(34.dp)
+                                            .clip(CircleShape)
+                                            .background(Brush.linearGradient(listOf(start, end)))
+                                            .border(2.dp, Color.White, CircleShape),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        if (selected) {
+                                            Icon(
+                                                imageVector = IkappIcons.Check,
+                                                contentDescription = "Seçili",
+                                                tint = Color.White,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        text = preset.label,
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            color = InkPrimary,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                        ),
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // 2) Özel "Biz" Mottosu
+                    GlassCard(
+                        cornerRadius = 24.dp,
+                        contentPadding = PaddingValues(16.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "Özel İlişki Mottosu",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = "\"Biz\" ekranının en üstünde isimlerinizin altında görünür (isteğe bağlı).",
+                            style = MaterialTheme.typography.bodySmall.copy(color = InkSecondary)
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        PillTextField(
+                            value = customization.customMotto,
+                            onValueChange = { raw ->
+                                if (raw.length <= HomeCustomizationPolicy.MAX_MOTTO_LENGTH) {
+                                    onUpdate(customization.copy(customMotto = raw))
+                                }
+                            },
+                            placeholder = "Ör: Mesafeler sadece sayı ♡",
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        val suggestions = listOf(
+                            "Mesafeler sadece sayı ♡",
+                            "Her an aklımdasın ✨",
+                            "Kavuşmaya az kaldı 🌙"
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            suggestions.forEach { sample ->
+                                Surface(
+                                    onClick = { onUpdate(customization.copy(customMotto = sample)) },
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = softColor
+                                ) {
+                                    Text(
+                                        text = sample,
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            color = accentColor,
+                                            fontWeight = FontWeight.SemiBold
+                                        ),
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                    )
+                                }
+                            }
+                            if (customization.customMotto.isNotBlank()) {
+                                Surface(
+                                    onClick = { onUpdate(customization.copy(customMotto = "")) },
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = SurfacePill
+                                ) {
+                                    Text(
+                                        text = "Temizle",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            color = InkSecondary,
+                                            fontWeight = FontWeight.SemiBold
+                                        ),
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // 3) Görünüm Sıklığı (Kompakt Mod)
+                    GlassCard(
+                        cornerRadius = 24.dp,
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Kompakt Görünüm",
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                                )
+                                Text(
+                                    text = "Kart aralıklarını daraltır, ekrana daha fazla bölüm sığar.",
+                                    style = MaterialTheme.typography.bodySmall.copy(color = InkSecondary)
+                                )
+                            }
+                            Switch(
+                                checked = customization.compactMode,
+                                onCheckedChange = { checked ->
+                                    onUpdate(customization.copy(compactMode = checked))
+                                },
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = Color.White,
+                                    checkedTrackColor = accentColor
+                                )
+                            )
+                        }
+                    }
+
+                    // 4) Kart Sıralaması ve Görünürlük
+                    GlassCard(
+                        cornerRadius = 24.dp,
+                        contentPadding = PaddingValues(16.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "Kart Sırası ve Görünürlük",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = "Oklarla sıralamayı değiştirin, istemediğiniz kartları kapatın (en az 1 kart açık kalmalı).",
+                            style = MaterialTheme.typography.bodySmall.copy(color = InkSecondary)
+                        )
+                        Spacer(Modifier.height(12.dp))
+
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            ordered.forEachIndexed { index, section ->
+                                val isVisible = !customization.hiddenSections.contains(section)
+                                val canHide = !isVisible || visibleCount > 1
+
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(18.dp))
+                                        .background(if (isVisible) Color.White.copy(alpha = 0.85f) else SurfacePill.copy(alpha = 0.7f))
+                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(34.dp)
+                                            .clip(CircleShape)
+                                            .background(if (isVisible) softColor else Color(0xFFE6DCE2)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = sectionIcon(section),
+                                            contentDescription = null,
+                                            tint = if (isVisible) accentColor else InkSecondary,
+                                            modifier = Modifier.size(17.dp)
+                                        )
+                                    }
+
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = section.title,
+                                            style = MaterialTheme.typography.labelLarge.copy(
+                                                color = if (isVisible) InkPrimary else InkSecondary,
+                                                fontWeight = FontWeight.Bold
+                                            ),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = section.subtitle,
+                                            style = MaterialTheme.typography.labelSmall.copy(color = InkSecondary),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+
+                                    // Yukarı / Aşağı taşıma butonları
+                                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        ReorderStepButton(
+                                            icon = IkappIcons.ArrowUp,
+                                            contentDescription = "Yukarı taşı",
+                                            enabled = index > 0,
+                                            tint = accentColor,
+                                            onClick = {
+                                                onUpdate(HomeCustomizationPolicy.moveSection(customization, section, -1))
+                                            }
+                                        )
+                                        ReorderStepButton(
+                                            icon = IkappIcons.ArrowDown,
+                                            contentDescription = "Aşağı taşı",
+                                            enabled = index < ordered.lastIndex,
+                                            tint = accentColor,
+                                            onClick = {
+                                                onUpdate(HomeCustomizationPolicy.moveSection(customization, section, +1))
+                                            }
+                                        )
+                                    }
+
+                                    Switch(
+                                        checked = isVisible,
+                                        enabled = canHide,
+                                        onCheckedChange = {
+                                            onUpdate(HomeCustomizationPolicy.toggleVisibility(customization, section))
+                                        },
+                                        colors = SwitchDefaults.colors(
+                                            checkedThumbColor = Color.White,
+                                            checkedTrackColor = accentColor
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Varsayılana Sıfırla
+                    Box(
+                        modifier = Modifier.fillMaxWidth(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        TextButton(onClick = onReset) {
+                            Text(
+                                text = "Varsayılan \"Biz\" Düzenine Sıfırla",
+                                style = MaterialTheme.typography.labelLarge.copy(
+                                    color = accentColor,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReorderStepButton(
+    icon: ImageVector,
+    contentDescription: String,
+    enabled: Boolean,
+    tint: Color,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        shape = CircleShape,
+        color = if (enabled) Color.White else Color(0xFFF0E7EC),
+        modifier = Modifier.size(30.dp)
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                tint = if (enabled) tint else InkSecondary.copy(alpha = 0.4f),
+                modifier = Modifier.size(16.dp)
+            )
+        }
+    }
+}
+
+private fun sectionIcon(section: HomeSectionType): ImageVector = when (section) {
+    HomeSectionType.DISTANCE_HERO -> IkappIcons.Location
+    HomeSectionType.NUDGE -> IkappIcons.Heart
+    HomeSectionType.SECRET_TOUCH -> IkappIcons.Fingerprint
+    HomeSectionType.COUNTDOWN -> IkappIcons.Calendar
+    HomeSectionType.DAILY_QUESTION -> IkappIcons.MessageHeart
+    HomeSectionType.QUICK_ACTIONS -> IkappIcons.Sparkles
+}

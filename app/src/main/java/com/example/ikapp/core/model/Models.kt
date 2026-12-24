@@ -214,6 +214,52 @@ data class TouchSyncState(
     val partnerHoldStartedAtMillis: Long = 0L
 )
 
+enum class HomeSectionType(
+    val title: String,
+    val subtitle: String
+) {
+    DISTANCE_HERO("Mesafe & Durum", "Avatar, kilometre, saat ve ruh hali"),
+    NUDGE("Seni Özledim", "Kalp atışı ve özel mesaj gönderme"),
+    SECRET_TOUCH("Gizli Dokunuş", "Tam ekran parmak izi buluşma alanı"),
+    COUNTDOWN("Akıllı Geri Sayım", "Bir sonraki buluşma sayacı"),
+    DAILY_QUESTION("Günün Sorusu", "Kilitli günlük çift sorusu"),
+    QUICK_ACTIONS("Hızlı Erişim", "Çizim, fotoğraf ve sesli not kısayolları")
+}
+
+enum class HomeThemePreset(
+    val label: String,
+    val gradientStartHex: Long,
+    val gradientEndHex: Long,
+    val accentHex: Long,
+    val softHex: Long
+) {
+    ROMANTIC_CORAL("Mercan Gül", 0xFFEF7479, 0xFFF397A5, 0xFFEF7479, 0xFFFCE2EB),
+    LAVENDER_DREAM("Lavanta", 0xFF7B6CF6, 0xFFB084F7, 0xFF7B6CF6, 0xFFEDE7FE),
+    PEACH_SUNSET("Gün Batımı", 0xFFF48C64, 0xFFF7B279, 0xFFEC7A52, 0xFFFFECE2),
+    MINT_BREEZE("Nane Esintisi", 0xFF39A994, 0xFF6BC7B4, 0xFF2F9A86, 0xFFE2F7F2),
+    MIDNIGHT_ROSE("Gece Gülü", 0xFF3F2B4D, 0xFF8E3B63, 0xFF8E3B63, 0xFFF2E4EC)
+}
+
+data class HomeCustomization(
+    val sectionOrder: List<HomeSectionType> = HomeSectionType.entries,
+    val hiddenSections: Set<HomeSectionType> = emptySet(),
+    val themePreset: HomeThemePreset = HomeThemePreset.ROMANTIC_CORAL,
+    val customMotto: String = "",
+    val compactMode: Boolean = false
+) {
+    val normalizedOrder: List<HomeSectionType>
+        get() {
+            val distinct = sectionOrder.distinct()
+            val missing = HomeSectionType.entries.filterNot { distinct.contains(it) }
+            return distinct + missing
+        }
+
+    val visibleSections: List<HomeSectionType>
+        get() = normalizedOrder
+            .filterNot { hiddenSections.contains(it) }
+            .ifEmpty { listOf(HomeSectionType.DISTANCE_HERO) }
+}
+
 data class IkappUiState(
     val hasSeenOnboarding: Boolean = false,
     val apiBaseUrl: String = "",
@@ -238,6 +284,7 @@ data class IkappUiState(
     val voiceNotes: List<VoiceNoteItem> = emptyList(),
     val incomingNudgeEvent: NudgeItem? = null,
     val partnerTouchHolding: Boolean = false,
+    val homeCustomization: HomeCustomization = HomeCustomization(),
     val securitySettings: SecuritySettings = SecuritySettings(),
     val isLocked: Boolean = false
 ) {

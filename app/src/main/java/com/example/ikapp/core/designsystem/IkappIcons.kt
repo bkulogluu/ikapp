@@ -1035,4 +1035,69 @@ object IkappIcons {
             }
         }
     }
+
+    val Tune: ImageVector by lazy {
+        strokedIcon("Tune") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.9f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            ) {
+                moveTo(4f, 7f)
+                horizontalLineTo(10f)
+                moveTo(14f, 7f)
+                horizontalLineTo(20f)
+                moveTo(12f, 9.2f)
+                arcTo(2.2f, 2.2f, 0f, true, true, 12f, 4.8f)
+                arcTo(2.2f, 2.2f, 0f, true, true, 12f, 9.2f)
+
+                moveTo(4f, 12f)
+                horizontalLineTo(15f)
+                moveTo(19f, 12f)
+                horizontalLineTo(20f)
+                moveTo(17f, 14.2f)
+                arcTo(2.2f, 2.2f, 0f, true, true, 17f, 9.8f)
+                arcTo(2.2f, 2.2f, 0f, true, true, 17f, 14.2f)
+
+                moveTo(4f, 17f)
+                horizontalLineTo(6f)
+                moveTo(10f, 17f)
+                horizontalLineTo(20f)
+                moveTo(8f, 19.2f)
+                arcTo(2.2f, 2.2f, 0f, true, true, 8f, 14.8f)
+                arcTo(2.2f, 2.2f, 0f, true, true, 8f, 19.2f)
+            }
+        }
+    }
+
+    val ArrowUp: ImageVector by lazy {
+        strokedIcon("ArrowUp") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 2f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            ) {
+                moveTo(6f, 15f)
+                lineTo(12f, 9f)
+                lineTo(18f, 15f)
+            }
+        }
+    }
+
+    val ArrowDown: ImageVector by lazy {
+        strokedIcon("ArrowDown") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 2f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            ) {
+                moveTo(6f, 9f)
+                lineTo(12f, 15f)
+                lineTo(18f, 9f)
+            }
+        }
+    }
 }

@@ -71,6 +71,8 @@ import com.example.ikapp.core.model.CountdownEvent
 import com.example.ikapp.core.model.CoupleInfo
 import com.example.ikapp.core.model.DailyQuestionState
 import com.example.ikapp.core.model.DoodleItem
+import com.example.ikapp.core.model.HomeCustomization
+import com.example.ikapp.core.model.HomeSectionType
 import com.example.ikapp.core.model.NudgeItem
 import com.example.ikapp.core.model.TouchSyncState
 import com.example.ikapp.core.model.UserProfile
@@ -103,6 +105,9 @@ fun HomeScreen(
     nudgeCooldownSeconds: Int,
     incomingNudgeEvent: NudgeItem?,
     partnerTouchHolding: Boolean,
+    homeCustomization: HomeCustomization,
+    onUpdateHomeCustomization: (HomeCustomization) -> Unit,
+    onResetHomeCustomization: () -> Unit,
     openTouchPadInitially: Boolean,
     onConsumeOpenTouchPad: () -> Unit,
     onSyncTouch: suspend (isHolding: Boolean, x: Float, y: Float) -> RepoResult<TouchSyncState>,
@@ -124,9 +129,17 @@ fun HomeScreen(
     var nudgeStatus by remember { mutableStateOf<String?>(null) }
     var nudgeIsError by remember { mutableStateOf(false) }
     var showTouchPad by remember { mutableStateOf(false) }
+    var showCustomizeDialog by remember { mutableStateOf(false) }
     var touchRevealOrigin by remember { mutableStateOf<Offset?>(null) }
     val sharedTouchState = rememberTouchPadSharedState(partnerTouchHolding)
     var hideBgBanner by remember { mutableStateOf(false) }
+
+    val themeAccent = Color(homeCustomization.themePreset.accentHex)
+    val themeSoft = Color(homeCustomization.themePreset.softHex)
+    val themeGradStart = Color(homeCustomization.themePreset.gradientStartHex)
+    val themeGradEnd = Color(homeCustomization.themePreset.gradientEndHex)
+    val sectionSpacing = if (homeCustomization.compactMode) 10.dp else 14.dp
+    val cardPadding = if (homeCustomization.compactMode) PaddingValues(14.dp) else PaddingValues(18.dp)
 
     LaunchedEffect(openTouchPadInitially) {
         if (openTouchPadInitially) {
@@ -209,7 +222,7 @@ fun HomeScreen(
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 20.dp)
             .padding(top = 12.dp, bottom = 104.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        verticalArrangement = Arrangement.spacedBy(sectionSpacing)
     ) {
         // Üst başlık
         Row(
@@ -217,29 +230,85 @@ fun HomeScreen(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Column {
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = "${user.displayName} & ${couple.partnerName}",
-                    style = MaterialTheme.typography.headlineMedium
+                    style = MaterialTheme.typography.headlineMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
                 Text(
                     text = "Birlikte $daysTogether gün • $timeDiff",
                     style = MaterialTheme.typography.bodyMedium
                 )
             }
-            Surface(
-                onClick = onOpenSettings,
-                shape = CircleShape,
-                color = Color.White.copy(alpha = 0.85f),
-                shadowElevation = 4.dp,
-                modifier = Modifier.size(44.dp)
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Box(contentAlignment = Alignment.Center) {
+                Surface(
+                    onClick = { showCustomizeDialog = true },
+                    shape = CircleShape,
+                    color = Color.White.copy(alpha = 0.88f),
+                    shadowElevation = 4.dp,
+                    modifier = Modifier.size(44.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = IkappIcons.Tune,
+                            contentDescription = "Biz ekranını özelleştir",
+                            tint = themeAccent,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+                Surface(
+                    onClick = onOpenSettings,
+                    shape = CircleShape,
+                    color = Color.White.copy(alpha = 0.85f),
+                    shadowElevation = 4.dp,
+                    modifier = Modifier.size(44.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = IkappIcons.Shield,
+                            contentDescription = "Güvenlik ve ayarlar",
+                            tint = themeAccent,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        // Özel ilişki mottosu (kullanıcı belirlediyse)
+        if (homeCustomization.customMotto.isNotBlank()) {
+            Surface(
+                onClick = { showCustomizeDialog = true },
+                shape = RoundedCornerShape(20.dp),
+                color = themeSoft.copy(alpha = 0.88f),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     Icon(
-                        imageVector = IkappIcons.Shield,
-                        contentDescription = "Güvenlik ve ayarlar",
-                        tint = PrimaryCoral,
-                        modifier = Modifier.size(20.dp)
+                        imageVector = IkappIcons.Heart,
+                        contentDescription = null,
+                        tint = themeAccent,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = homeCustomization.customMotto,
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            color = InkPrimary,
+                            fontWeight = FontWeight.SemiBold
+                        ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
                     )
                 }
             }
@@ -342,440 +411,513 @@ fun HomeScreen(
             }
         }
 
-        // Mesafe & Çift Durumu Hero Kartı
-        GlassCard(
-            cornerRadius = 30.dp,
-            contentPadding = PaddingValues(18.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(16.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(80.dp)
-                        .clip(CircleShape)
-                        .border(3.dp, Color.White, CircleShape)
-                ) {
-                    CoupleAvatarIllustration()
-                }
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+        // Kullanıcının özelleştirdiği sıraya ve görünürlüğe göre "Biz" kartları
+        homeCustomization.visibleSections.forEach { section ->
+            when (section) {
+                HomeSectionType.DISTANCE_HERO -> {
+                    // Mesafe & Çift Durumu Hero Kartı
+                    GlassCard(
+                        cornerRadius = 30.dp,
+                        contentPadding = cardPadding,
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Icon(
-                            imageVector = IkappIcons.Location,
-                            contentDescription = null,
-                            tint = PrimaryCoral,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Text(
-                            text = "${user.city.name} ↔ ${couple.partnerCity.name}",
-                            style = MaterialTheme.typography.labelMedium.copy(color = InkSecondary),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = IkappFormatters.formatDistanceKm(distanceKm),
-                        style = MaterialTheme.typography.displaySmall.copy(fontSize = 31.sp)
-                    )
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        text = "${couple.partnerName} için yerel saat: $partnerLocalTime",
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                }
-            }
-
-            Spacer(Modifier.height(14.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                StatusMiniPill(
-                    emoji = couple.partnerMood.emoji,
-                    label = couple.partnerName,
-                    value = couple.partnerMood.label,
-                    bg = PrimaryCoralSoft,
-                    modifier = Modifier.weight(1f)
-                )
-                StatusMiniPill(
-                    emoji = user.mood.emoji,
-                    label = "Şarj & Hal",
-                    value = "${couple.partnerName} %${couple.partnerBattery}",
-                    bg = AccentMint,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-        }
-
-        // Faz 2 — "Seni Özledim" / Düşünüyorum Butonu Kartı
-        GlassCard(cornerRadius = 28.dp, modifier = Modifier.fillMaxWidth()) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(64.dp)
-                        .scale(if (cooldownSec == 0) heartScale else 1f)
-                        .clip(CircleShape)
-                        .background(
-                            if (cooldownSec == 0) {
-                                Brush.linearGradient(listOf(Color(0xFFEF7479), Color(0xFFF397A5)))
-                            } else {
-                                Brush.linearGradient(listOf(Color(0xFFE7D3DC), Color(0xFFE7D3DC)))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(16.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(if (homeCustomization.compactMode) 68.dp else 80.dp)
+                                    .clip(CircleShape)
+                                    .border(3.dp, Color.White, CircleShape)
+                            ) {
+                                CoupleAvatarIllustration()
                             }
-                        )
-                        .clickable(enabled = cooldownSec == 0) {
-                            scope.launch {
-                                when (val res = onSendNudge("Seni özledim", "💓")) {
-                                    is RepoResult.Error -> {
-                                        nudgeIsError = true
-                                        nudgeStatus = res.message
-                                    }
-                                    is RepoResult.Success -> {
-                                        nudgeIsError = false
-                                        nudgeStatus = "${couple.partnerName}'e kalp atışı gönderildi 💓"
-                                    }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = IkappIcons.Location,
+                                        contentDescription = null,
+                                        tint = themeAccent,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = "${user.city.name} ↔ ${couple.partnerCity.name}",
+                                        style = MaterialTheme.typography.labelMedium.copy(color = InkSecondary),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    text = IkappFormatters.formatDistanceKm(distanceKm),
+                                    style = MaterialTheme.typography.displaySmall.copy(
+                                        fontSize = if (homeCustomization.compactMode) 27.sp else 31.sp
+                                    )
+                                )
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    text = "${couple.partnerName} için yerel saat: $partnerLocalTime",
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
                             }
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (cooldownSec > 0) {
-                        Text(
-                            text = "${cooldownSec}s",
-                            style = MaterialTheme.typography.titleMedium.copy(
-                                color = InkSecondary,
-                                fontWeight = FontWeight.Bold
-                            )
-                        )
-                    } else {
-                        Icon(
-                            imageVector = IkappIcons.Heart,
-                            contentDescription = "Seni özledim gönder",
-                            tint = Color.White,
-                            modifier = Modifier.size(30.dp)
-                        )
-                    }
-                }
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(text = "Seni Özledim", style = MaterialTheme.typography.titleLarge)
-                        CategoryChipBadge(
-                            label = "Bugün $todayNudgeCount",
-                            backgroundColor = PrimaryCoralSoft,
-                            contentColor = PrimaryCoral
-                        )
-                    }
-                    Text(
-                        text = if (latestNudge != null) {
-                            "Son: ${latestNudge.emoji} ${if (latestNudge.isMine) "Sen" else latestNudge.senderName} — ${latestNudge.message}"
-                        } else {
-                            "Tek dokunuşla kalp atışı titreşimi gönder."
-                        },
-                        style = MaterialTheme.typography.bodyMedium,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-
-            Spacer(Modifier.height(12.dp))
-
-            // Hızlı dürtme çipleri
-            val quickNudges = listOf(
-                "Düşünüyorum" to "💭",
-                "Sarılasım geldi" to "🫂",
-                "İyi ki varsın" to "✨"
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                quickNudges.forEach { (msg, emoji) ->
-                    Surface(
-                        onClick = {
-                            if (cooldownSec > 0) return@Surface
-                            scope.launch {
-                                when (val res = onSendNudge(msg, emoji)) {
-                                    is RepoResult.Error -> {
-                                        nudgeIsError = true
-                                        nudgeStatus = res.message
-                                    }
-                                    is RepoResult.Success -> {
-                                        nudgeIsError = false
-                                        nudgeStatus = "$emoji '$msg' gönderildi!"
-                                    }
-                                }
-                            }
-                        },
-                        shape = RoundedCornerShape(16.dp),
-                        color = SurfacePill,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text(
-                            text = "$emoji $msg",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                color = InkPrimary,
-                                fontWeight = FontWeight.SemiBold
-                            ),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp)
-                        )
-                    }
-                }
-            }
-
-            Spacer(Modifier.height(10.dp))
-
-            // Özel mesaj yazarak gönderme
-            val canSendCustom = cooldownSec == 0 && customNudgeMessage.isNotBlank() && !sendingCustomNudge
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                PillTextField(
-                    value = customNudgeMessage,
-                    onValueChange = { if (it.length <= 80) customNudgeMessage = it },
-                    placeholder = "Özel mesaj yaz...",
-                    singleLine = true,
-                    modifier = Modifier.weight(1f)
-                )
-                Surface(
-                    onClick = {
-                        val trimmed = customNudgeMessage.trim()
-                        if (!canSendCustom || trimmed.isEmpty()) return@Surface
-                        sendingCustomNudge = true
-                        scope.launch {
-                            when (val res = onSendNudge(trimmed, "💌")) {
-                                is RepoResult.Error -> {
-                                    nudgeIsError = true
-                                    nudgeStatus = res.message
-                                }
-                                is RepoResult.Success -> {
-                                    customNudgeMessage = ""
-                                    nudgeIsError = false
-                                    nudgeStatus = "💌 '$trimmed' gönderildi!"
-                                }
-                            }
-                            sendingCustomNudge = false
                         }
-                    },
-                    enabled = canSendCustom,
-                    shape = CircleShape,
-                    color = if (canSendCustom) PrimaryCoral else Color(0xFFE7D3DC),
-                    modifier = Modifier.size(46.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = IkappIcons.Send,
-                            contentDescription = "Özel mesaj gönder",
-                            tint = if (canSendCustom) Color.White else InkSecondary,
-                            modifier = Modifier.size(19.dp)
-                        )
+
+                        Spacer(Modifier.height(if (homeCustomization.compactMode) 10.dp else 14.dp))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            StatusMiniPill(
+                                emoji = couple.partnerMood.emoji,
+                                label = couple.partnerName,
+                                value = couple.partnerMood.label,
+                                bg = themeSoft,
+                                modifier = Modifier.weight(1f)
+                            )
+                            StatusMiniPill(
+                                emoji = user.mood.emoji,
+                                label = "Şarj & Hal",
+                                value = "${couple.partnerName} %${couple.partnerBattery}",
+                                bg = AccentMint,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
                     }
                 }
-            }
 
-            if (nudgeStatus != null) {
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    text = nudgeStatus.orEmpty(),
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        color = if (nudgeIsError) ErrorRose else SuccessGreen
-                    )
-                )
-            }
-
-            if (!isRemoteMode) {
-                TextButton(
-                    onClick = onSimulatePartnerNudge,
-                    modifier = Modifier.align(Alignment.End)
-                ) {
-                    Text(
-                        text = "Demo: ${couple.partnerName}'den dürtme al",
-                        style = MaterialTheme.typography.labelSmall.copy(color = PrimaryCoral)
-                    )
-                }
-            }
-        }
-
-        // Gizli Dokunuş — Minimal Easter-Egg Tılsımı (Dokununca Tüm Ekrana Yayılır)
-        TouchTogetherHomeCard(
-            myName = user.displayName,
-            partnerName = couple.partnerName,
-            isRemoteMode = isRemoteMode,
-            initialPartnerHolding = partnerTouchHolding,
-            isActive = !showTouchPad,
-            onSyncTouch = onSyncTouch,
-            onPollTouch = onPollTouch,
-            onExpand = { origin ->
-                touchRevealOrigin = origin
-                showTouchPad = true
-            },
-            sharedState = sharedTouchState
-        )
-
-        // Birincil Akıllı Geri Sayım Kartı
-        GlassCard(
-            cornerRadius = 28.dp,
-            backgroundColor = Color.Transparent,
-            contentPadding = PaddingValues(0.dp),
-            onClick = onOpenCountdown,
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(28.dp))
-                .background(
-                    Brush.linearGradient(
-                        listOf(Color(0xFFEF7479), Color(0xFFF397A5))
-                    )
-                )
-        ) {
-            Column(modifier = Modifier.padding(20.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                HomeSectionType.NUDGE -> {
+                    // Faz 2 — "Seni Özledim" / Düşünüyorum Butonu Kartı
+                    GlassCard(
+                        cornerRadius = 28.dp,
+                        contentPadding = cardPadding,
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Icon(
-                            imageVector = IkappIcons.Calendar,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(18.dp)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(if (homeCustomization.compactMode) 56.dp else 64.dp)
+                                    .scale(if (cooldownSec == 0) heartScale else 1f)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (cooldownSec == 0) {
+                                            Brush.linearGradient(listOf(themeGradStart, themeGradEnd))
+                                        } else {
+                                            Brush.linearGradient(listOf(Color(0xFFE7D3DC), Color(0xFFE7D3DC)))
+                                        }
+                                    )
+                                    .clickable(enabled = cooldownSec == 0) {
+                                        scope.launch {
+                                            when (val res = onSendNudge("Seni özledim", "💓")) {
+                                                is RepoResult.Error -> {
+                                                    nudgeIsError = true
+                                                    nudgeStatus = res.message
+                                                }
+                                                is RepoResult.Success -> {
+                                                    nudgeIsError = false
+                                                    nudgeStatus = "${couple.partnerName}'e kalp atışı gönderildi 💓"
+                                                }
+                                            }
+                                        }
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (cooldownSec > 0) {
+                                    Text(
+                                        text = "${cooldownSec}s",
+                                        style = MaterialTheme.typography.titleMedium.copy(
+                                            color = InkSecondary,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = IkappIcons.Heart,
+                                        contentDescription = "Seni özledim gönder",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(if (homeCustomization.compactMode) 26.dp else 30.dp)
+                                    )
+                                }
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(text = "Seni Özledim", style = MaterialTheme.typography.titleLarge)
+                                    CategoryChipBadge(
+                                        label = "Bugün $todayNudgeCount",
+                                        backgroundColor = themeSoft,
+                                        contentColor = themeAccent
+                                    )
+                                }
+                                Text(
+                                    text = if (latestNudge != null) {
+                                        "Son: ${latestNudge.emoji} ${if (latestNudge.isMine) "Sen" else latestNudge.senderName} — ${latestNudge.message}"
+                                    } else {
+                                        "Tek dokunuşla kalp atışı titreşimi gönder."
+                                    },
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+
+                        Spacer(Modifier.height(if (homeCustomization.compactMode) 8.dp else 12.dp))
+
+                        // Hızlı dürtme çipleri
+                        val quickNudges = listOf(
+                            "Düşünüyorum" to "💭",
+                            "Sarılasım geldi" to "🫂",
+                            "İyi ki varsın" to "✨"
                         )
-                        Text(
-                            text = primaryEvent?.title ?: "Bir Sonraki Buluşma",
-                            style = MaterialTheme.typography.titleMedium.copy(color = Color.White)
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            quickNudges.forEach { (msg, emoji) ->
+                                Surface(
+                                    onClick = {
+                                        if (cooldownSec > 0) return@Surface
+                                        scope.launch {
+                                            when (val res = onSendNudge(msg, emoji)) {
+                                                is RepoResult.Error -> {
+                                                    nudgeIsError = true
+                                                    nudgeStatus = res.message
+                                                }
+                                                is RepoResult.Success -> {
+                                                    nudgeIsError = false
+                                                    nudgeStatus = "$emoji '$msg' gönderildi!"
+                                                }
+                                            }
+                                        }
+                                    },
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = SurfacePill,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text(
+                                        text = "$emoji $msg",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            color = InkPrimary,
+                                            fontWeight = FontWeight.SemiBold
+                                        ),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        Spacer(Modifier.height(if (homeCustomization.compactMode) 8.dp else 10.dp))
+
+                        // Özel mesaj yazarak gönderme
+                        val canSendCustom = cooldownSec == 0 && customNudgeMessage.isNotBlank() && !sendingCustomNudge
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            PillTextField(
+                                value = customNudgeMessage,
+                                onValueChange = { if (it.length <= 80) customNudgeMessage = it },
+                                placeholder = "Özel mesaj yaz...",
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Surface(
+                                onClick = {
+                                    val trimmed = customNudgeMessage.trim()
+                                    if (!canSendCustom || trimmed.isEmpty()) return@Surface
+                                    sendingCustomNudge = true
+                                    scope.launch {
+                                        when (val res = onSendNudge(trimmed, "💌")) {
+                                            is RepoResult.Error -> {
+                                                nudgeIsError = true
+                                                nudgeStatus = res.message
+                                            }
+                                            is RepoResult.Success -> {
+                                                customNudgeMessage = ""
+                                                nudgeIsError = false
+                                                nudgeStatus = "💌 '$trimmed' gönderildi!"
+                                            }
+                                        }
+                                        sendingCustomNudge = false
+                                    }
+                                },
+                                enabled = canSendCustom,
+                                shape = CircleShape,
+                                color = if (canSendCustom) themeAccent else Color(0xFFE7D3DC),
+                                modifier = Modifier.size(46.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = IkappIcons.Send,
+                                        contentDescription = "Özel mesaj gönder",
+                                        tint = if (canSendCustom) Color.White else InkSecondary,
+                                        modifier = Modifier.size(19.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        if (nudgeStatus != null) {
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                text = nudgeStatus.orEmpty(),
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    color = if (nudgeIsError) ErrorRose else SuccessGreen
+                                )
+                            )
+                        }
+
+                        if (!isRemoteMode) {
+                            TextButton(
+                                onClick = onSimulatePartnerNudge,
+                                modifier = Modifier.align(Alignment.End)
+                            ) {
+                                Text(
+                                    text = "Demo: ${couple.partnerName}'den dürtme al",
+                                    style = MaterialTheme.typography.labelSmall.copy(color = themeAccent)
+                                )
+                            }
+                        }
                     }
-                    Text(
-                        text = primaryEvent?.let { IkappFormatters.formatShortDate(it.targetAtMillis) } ?: "Tarih ekle",
-                        style = MaterialTheme.typography.labelMedium.copy(color = Color.White.copy(alpha = 0.9f))
+                }
+
+                HomeSectionType.SECRET_TOUCH -> {
+                    // Gizli Dokunuş — Minimal Easter-Egg Tılsımı (Dokununca Tüm Ekrana Yayılır)
+                    TouchTogetherHomeCard(
+                        myName = user.displayName,
+                        partnerName = couple.partnerName,
+                        isRemoteMode = isRemoteMode,
+                        initialPartnerHolding = partnerTouchHolding,
+                        isActive = !showTouchPad,
+                        onSyncTouch = onSyncTouch,
+                        onPollTouch = onPollTouch,
+                        onExpand = { origin ->
+                            touchRevealOrigin = origin
+                            showTouchPad = true
+                        },
+                        sharedState = sharedTouchState
                     )
                 }
 
-                Spacer(Modifier.height(14.dp))
+                HomeSectionType.COUNTDOWN -> {
+                    // Birincil Akıllı Geri Sayım Kartı
+                    GlassCard(
+                        cornerRadius = 28.dp,
+                        backgroundColor = Color.Transparent,
+                        contentPadding = PaddingValues(0.dp),
+                        onClick = onOpenCountdown,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(28.dp))
+                            .background(
+                                Brush.linearGradient(
+                                    listOf(themeGradStart, themeGradEnd)
+                                )
+                            )
+                    ) {
+                        Column(modifier = Modifier.padding(if (homeCustomization.compactMode) 16.dp else 20.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = IkappIcons.Calendar,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = primaryEvent?.title ?: "Bir Sonraki Buluşma",
+                                        style = MaterialTheme.typography.titleMedium.copy(color = Color.White)
+                                    )
+                                }
+                                Text(
+                                    text = primaryEvent?.let { IkappFormatters.formatShortDate(it.targetAtMillis) } ?: "Tarih ekle",
+                                    style = MaterialTheme.typography.labelMedium.copy(color = Color.White.copy(alpha = 0.9f))
+                                )
+                            }
 
-                if (primaryEvent != null) {
-                    val b = IkappFormatters.formatCountdownBreakdown(primaryEvent.targetAtMillis, nowMillis)
+                            Spacer(Modifier.height(if (homeCustomization.compactMode) 10.dp else 14.dp))
+
+                            if (primaryEvent != null) {
+                                val b = IkappFormatters.formatCountdownBreakdown(primaryEvent.targetAtMillis, nowMillis)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    CountdownTile(value = b.days.toString(), label = "Gün", modifier = Modifier.weight(1f))
+                                    CountdownTile(value = "%02d".format(b.hours), label = "Saat", modifier = Modifier.weight(1f))
+                                    CountdownTile(value = "%02d".format(b.minutes), label = "Dk", modifier = Modifier.weight(1f))
+                                    CountdownTile(value = "%02d".format(b.seconds), label = "Sn", modifier = Modifier.weight(1f))
+                                }
+                            } else {
+                                Text(
+                                    text = "İlk buluşma veya yıl dönümü tarihini eklemek için dokun.",
+                                    style = MaterialTheme.typography.bodyMedium.copy(color = Color.White.copy(alpha = 0.95f))
+                                )
+                            }
+                        }
+                    }
+                }
+
+                HomeSectionType.DAILY_QUESTION -> {
+                    // Günün Sorusu Kartı
+                    GlassCard(
+                        cornerRadius = 28.dp,
+                        contentPadding = cardPadding,
+                        onClick = onOpenDailyQuestion,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            CategoryChipBadge(
+                                label = todayQuestion?.category ?: "Günün Sorusu",
+                                backgroundColor = AccentLavender.copy(alpha = 0.65f),
+                                contentColor = InkPrimary
+                            )
+                            val statusLabel = when {
+                                todayQuestion?.isUnlocked == true -> "Kilidi Açıldı"
+                                todayQuestion?.myAnswer != null -> "Eşin bekleniyor"
+                                todayQuestion?.partnerHasAnswered == true -> "${couple.partnerName} yazdı!"
+                                else -> "Cevapla"
+                            }
+                            val statusColor = if (todayQuestion?.isUnlocked == true) SuccessGreen else themeAccent
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (todayQuestion?.isUnlocked == true) IkappIcons.Unlock else IkappIcons.Lock,
+                                    contentDescription = null,
+                                    tint = statusColor,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Text(
+                                    text = statusLabel,
+                                    style = MaterialTheme.typography.labelMedium.copy(color = statusColor)
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            text = todayQuestion?.questionText ?: "Bugünün sorusunu görmek için dokun.",
+                            style = MaterialTheme.typography.titleLarge
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = when {
+                                todayQuestion?.isUnlocked == true -> "İkinizin de cevabı açıldı, okumak için dokun →"
+                                todayQuestion?.myAnswer != null -> "Cevabın kilitli. ${couple.partnerName} de yazınca açılacak."
+                                else -> "Eşinin cevabını görmek için önce kendi cevabını yaz."
+                            },
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
+                }
+
+                HomeSectionType.QUICK_ACTIONS -> {
+                    // Faz 2 Hızlı Erişim Kartları
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        CountdownTile(value = b.days.toString(), label = "Gün", modifier = Modifier.weight(1f))
-                        CountdownTile(value = "%02d".format(b.hours), label = "Saat", modifier = Modifier.weight(1f))
-                        CountdownTile(value = "%02d".format(b.minutes), label = "Dk", modifier = Modifier.weight(1f))
-                        CountdownTile(value = "%02d".format(b.seconds), label = "Sn", modifier = Modifier.weight(1f))
+                        QuickActionCard(
+                            icon = IkappIcons.Brush,
+                            title = "Çizim",
+                            subtitle = if (latestDoodle != null) "Yeni çizim var" else "Karalama gönder",
+                            accentColor = themeAccent,
+                            softColor = themeSoft,
+                            onClick = { onOpenMoments(MomentsSubTab.DOODLE) },
+                            modifier = Modifier.weight(1f)
+                        )
+                        QuickActionCard(
+                            icon = IkappIcons.Camera,
+                            title = "Fotoğraf",
+                            subtitle = "Günün karesi",
+                            accentColor = themeAccent,
+                            softColor = themeSoft,
+                            onClick = { onOpenMoments(MomentsSubTab.PHOTO) },
+                            modifier = Modifier.weight(1f)
+                        )
+                        QuickActionCard(
+                            icon = IkappIcons.Mic,
+                            title = "Sesli Not",
+                            subtitle = "Zaman ayarlı",
+                            accentColor = themeAccent,
+                            softColor = themeSoft,
+                            onClick = { onOpenMoments(MomentsSubTab.VOICE) },
+                            modifier = Modifier.weight(1f)
+                        )
                     }
-                } else {
-                    Text(
-                        text = "İlk buluşma veya yıl dönümü tarihini eklemek için dokun.",
-                        style = MaterialTheme.typography.bodyMedium.copy(color = Color.White.copy(alpha = 0.95f))
-                    )
                 }
             }
         }
 
-        // Günün Sorusu Kartı
-        GlassCard(
-            cornerRadius = 28.dp,
-            onClick = onOpenDailyQuestion,
-            modifier = Modifier.fillMaxWidth()
+        // Alt kısımda ince "Biz Ekranını Özelleştir" kısayolu
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 2.dp),
+            contentAlignment = Alignment.Center
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+            Surface(
+                onClick = { showCustomizeDialog = true },
+                shape = RoundedCornerShape(20.dp),
+                color = Color.White.copy(alpha = 0.78f)
             ) {
-                CategoryChipBadge(
-                    label = todayQuestion?.category ?: "Günün Sorusu",
-                    backgroundColor = AccentLavender.copy(alpha = 0.65f),
-                    contentColor = InkPrimary
-                )
-                val statusLabel = when {
-                    todayQuestion?.isUnlocked == true -> "Kilidi Açıldı"
-                    todayQuestion?.myAnswer != null -> "Eşin bekleniyor"
-                    todayQuestion?.partnerHasAnswered == true -> "${couple.partnerName} yazdı!"
-                    else -> "Cevapla"
-                }
-                val statusColor = if (todayQuestion?.isUnlocked == true) SuccessGreen else PrimaryCoral
                 Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Icon(
-                        imageVector = if (todayQuestion?.isUnlocked == true) IkappIcons.Unlock else IkappIcons.Lock,
+                        imageVector = IkappIcons.Tune,
                         contentDescription = null,
-                        tint = statusColor,
+                        tint = themeAccent,
                         modifier = Modifier.size(15.dp)
                     )
                     Text(
-                        text = statusLabel,
-                        style = MaterialTheme.typography.labelMedium.copy(color = statusColor)
+                        text = "Biz Ekranını Özelleştir",
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            color = InkPrimary,
+                            fontWeight = FontWeight.SemiBold
+                        )
                     )
                 }
             }
-            Spacer(Modifier.height(10.dp))
-            Text(
-                text = todayQuestion?.questionText ?: "Bugünün sorusunu görmek için dokun.",
-                style = MaterialTheme.typography.titleLarge
-            )
-            Spacer(Modifier.height(8.dp))
-            Text(
-                text = when {
-                    todayQuestion?.isUnlocked == true -> "İkinizin de cevabı açıldı, okumak için dokun →"
-                    todayQuestion?.myAnswer != null -> "Cevabın kilitli. ${couple.partnerName} de yazınca açılacak."
-                    else -> "Eşinin cevabını görmek için önce kendi cevabını yaz."
-                },
-                style = MaterialTheme.typography.bodyMedium
-            )
         }
+    }
 
-        // Faz 2 Hızlı Erişim Kartları
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            QuickActionCard(
-                icon = IkappIcons.Brush,
-                title = "Çizim",
-                subtitle = if (latestDoodle != null) "Yeni çizim var" else "Karalama gönder",
-                onClick = { onOpenMoments(MomentsSubTab.DOODLE) },
-                modifier = Modifier.weight(1f)
-            )
-            QuickActionCard(
-                icon = IkappIcons.Camera,
-                title = "Fotoğraf",
-                subtitle = "Günün karesi",
-                onClick = { onOpenMoments(MomentsSubTab.PHOTO) },
-                modifier = Modifier.weight(1f)
-            )
-            QuickActionCard(
-                icon = IkappIcons.Mic,
-                title = "Sesli Not",
-                subtitle = "Zaman ayarlı",
-                onClick = { onOpenMoments(MomentsSubTab.VOICE) },
-                modifier = Modifier.weight(1f)
-            )
-        }
+    if (showCustomizeDialog) {
+        CustomizeHomeDialog(
+            customization = homeCustomization,
+            onUpdate = onUpdateHomeCustomization,
+            onReset = onResetHomeCustomization,
+            onDismiss = { showCustomizeDialog = false }
+        )
     }
 
     if (showTouchPad) {
@@ -861,6 +1003,8 @@ private fun QuickActionCard(
     icon: ImageVector,
     title: String,
     subtitle: String,
+    accentColor: Color = PrimaryCoral,
+    softColor: Color = PrimaryCoralSoft,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -874,13 +1018,13 @@ private fun QuickActionCard(
             modifier = Modifier
                 .size(34.dp)
                 .clip(RoundedCornerShape(12.dp))
-                .background(PrimaryCoralSoft),
+                .background(softColor),
             contentAlignment = Alignment.Center
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = PrimaryCoral,
+                tint = accentColor,
                 modifier = Modifier.size(18.dp)
             )
         }

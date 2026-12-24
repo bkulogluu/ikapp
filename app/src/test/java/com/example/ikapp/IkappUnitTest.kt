@@ -3,11 +3,15 @@ package com.example.ikapp
 import com.example.ikapp.core.data.BackendConfig
 import com.example.ikapp.core.data.D1JsonParser
 import com.example.ikapp.core.data.DailyAnswerLockPolicy
+import com.example.ikapp.core.data.HomeCustomizationPolicy
 import com.example.ikapp.core.data.NudgeCooldownPolicy
 import com.example.ikapp.core.data.PartnerNotificationPolicy
 import com.example.ikapp.core.data.TouchSyncPolicy
 import com.example.ikapp.core.data.VoiceNoteLockPolicy
 import com.example.ikapp.core.model.HapticStrength
+import com.example.ikapp.core.model.HomeCustomization
+import com.example.ikapp.core.model.HomeSectionType
+import com.example.ikapp.core.model.HomeThemePreset
 import com.example.ikapp.core.security.PinCrypto
 import com.example.ikapp.core.util.DoodleGeometry
 import com.example.ikapp.core.util.DoodleStroke
@@ -362,5 +366,53 @@ class IkappUnitTest {
                 true, 0.50f, 0.45f, true, 0.50f, 0.54f, 1080f, 2400f
             )
         )
+    }
+
+    @Test
+    fun homeCustomizationPolicy_reordersTogglesAndRoundTripsSerialization() {
+        val initial = HomeCustomization()
+        // 1) Kart taşıma (yukarı / aşağı) ve sınır kontrolü
+        val movedUp = HomeCustomizationPolicy.moveSection(initial, HomeSectionType.COUNTDOWN, -1)
+        assertEquals(HomeSectionType.COUNTDOWN, movedUp.sectionOrder[2])
+        val topUnchanged = HomeCustomizationPolicy.moveSection(initial, HomeSectionType.DISTANCE_HERO, -1)
+        assertEquals(initial.normalizedOrder, topUnchanged.normalizedOrder)
+
+        // 2) Görünürlük kapatma & son görünür kartı koruma
+        var cfg = movedUp
+        for (sec in HomeSectionType.entries.drop(1)) {
+            cfg = HomeCustomizationPolicy.toggleVisibility(cfg, sec)
+        }
+        assertEquals(1, cfg.visibleSections.size)
+        // Son kalan kart gizlenemez
+        val attemptedEmpty = HomeCustomizationPolicy.toggleVisibility(cfg, cfg.visibleSections.first())
+        assertEquals(1, attemptedEmpty.visibleSections.size)
+
+        // 3) Serileştirme / geri yükleme (tema, kompakt mod, motto temizleme, sıra ve gizli kartlar)
+        val customized = HomeCustomization(
+            sectionOrder = listOf(
+                HomeSectionType.SECRET_TOUCH,
+                HomeSectionType.COUNTDOWN,
+                HomeSectionType.DISTANCE_HERO,
+                HomeSectionType.NUDGE,
+                HomeSectionType.DAILY_QUESTION,
+                HomeSectionType.QUICK_ACTIONS
+            ),
+            hiddenSections = setOf(HomeSectionType.QUICK_ACTIONS),
+            themePreset = HomeThemePreset.LAVENDER_DREAM,
+            customMotto = "  Mesafeler\nsadece sayı ♡  ",
+            compactMode = true
+        )
+        val encoded = HomeCustomizationPolicy.serialize(customized)
+        val decoded = HomeCustomizationPolicy.deserialize(encoded)
+        assertEquals(customized.sectionOrder, decoded.sectionOrder)
+        assertEquals(customized.hiddenSections, decoded.hiddenSections)
+        assertEquals(HomeThemePreset.LAVENDER_DREAM, decoded.themePreset)
+        assertEquals("Mesafeler sadece sayı ♡", decoded.customMotto)
+        assertTrue(decoded.compactMode)
+
+        // 4) Boş veya bozuk veri varsayılana güvenli döner
+        val fallback = HomeCustomizationPolicy.deserialize(null)
+        assertEquals(HomeSectionType.entries, fallback.normalizedOrder)
+        assertTrue(fallback.hiddenSections.isEmpty())
     }
 }

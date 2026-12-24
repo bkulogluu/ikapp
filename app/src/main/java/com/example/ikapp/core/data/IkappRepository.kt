@@ -16,6 +16,7 @@ import com.example.ikapp.core.model.DailyQuestionState
 import com.example.ikapp.core.model.DoodleItem
 import com.example.ikapp.core.model.DoodleWidgetSnapshot
 import com.example.ikapp.core.model.HapticStrength
+import com.example.ikapp.core.model.HomeCustomization
 import com.example.ikapp.core.model.IkappUiState
 import com.example.ikapp.core.model.MoodType
 import com.example.ikapp.core.model.NudgeItem
@@ -104,6 +105,8 @@ interface IkappRepository {
     fun setHapticStrength(strength: HapticStrength)
     fun setNudgeCooldownSeconds(seconds: Int)
     fun setLiveSyncEnabled(enabled: Boolean)
+    fun updateHomeCustomization(config: HomeCustomization)
+    fun resetHomeCustomization()
     suspend fun syncTouchPresence(isHolding: Boolean, x: Float = 0.5f, y: Float = 0.5f): RepoResult<TouchSyncState>
     suspend fun pollTouchPresence(): RepoResult<TouchSyncState>
     suspend fun createCustomQuestion(questionText: String, category: String): RepoResult<Unit>
@@ -170,6 +173,7 @@ class LocalIkappRepository(
             liveSyncEnabled = PartnerLiveSyncService.isLiveSyncEnabled(context),
             dailyPhotos = if (couple != null) loadPhotos() else emptyList(),
             voiceNotes = if (couple != null) loadVoiceNotes() else emptyList(),
+            homeCustomization = HomeCustomizationPolicy.deserialize(prefs.getString(KEY_HOME_CUSTOMIZATION, null)),
             securitySettings = sec,
             isLocked = couple != null && sec.isLockEnabled
         )
@@ -928,6 +932,23 @@ class LocalIkappRepository(
         } else {
             PartnerLiveSyncService.stop(context)
         }
+    }
+
+    override fun updateHomeCustomization(config: HomeCustomization) {
+        val sanitized = config.copy(
+            sectionOrder = config.normalizedOrder,
+            customMotto = HomeCustomizationPolicy.sanitizeMotto(config.customMotto)
+        )
+        prefs.edit()
+            .putString(KEY_HOME_CUSTOMIZATION, HomeCustomizationPolicy.serialize(sanitized))
+            .apply()
+        updateState { it.copy(homeCustomization = sanitized) }
+    }
+
+    override fun resetHomeCustomization() {
+        val defaults = HomeCustomization()
+        prefs.edit().remove(KEY_HOME_CUSTOMIZATION).apply()
+        updateState { it.copy(homeCustomization = defaults) }
     }
 
     override suspend fun syncTouchPresence(isHolding: Boolean, x: Float, y: Float): RepoResult<TouchSyncState> {
@@ -2303,6 +2324,7 @@ class LocalIkappRepository(
         private const val KEY_LAST_PHOTOS_LATEST_AT = "p2_last_photos_ts"
         private const val KEY_VOICE_NOTES = "p2_voice_notes_json"
         private const val KEY_CUSTOM_QUESTIONS = "p2_custom_questions_json"
+        private const val KEY_HOME_CUSTOMIZATION = "home_customization_v1"
         private const val PAIRING_TTL_MILLIS = 15L * 60L * 1000L
     }
 }

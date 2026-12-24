@@ -1,5 +1,8 @@
 package com.example.ikapp.core.data
 
+import com.example.ikapp.core.model.HomeCustomization
+import com.example.ikapp.core.model.HomeSectionType
+import com.example.ikapp.core.model.HomeThemePreset
 import java.util.Calendar
 
 /**
@@ -181,5 +184,103 @@ object TouchSyncPolicy {
         val dx = (myX - partnerX) * (viewportWidth / minDim)
         val dy = (myY - partnerY) * (viewportHeight / minDim)
         return kotlin.math.sqrt(dx * dx + dy * dy) <= matchDistance
+    }
+}
+
+/**
+ * "Biz" sekmesinin kart sırası, görünürlüğü, tema ve motto özelleştirme kuralları.
+ */
+object HomeCustomizationPolicy {
+
+    const val MAX_MOTTO_LENGTH = 60
+
+    fun moveSection(
+        current: HomeCustomization,
+        section: HomeSectionType,
+        delta: Int
+    ): HomeCustomization {
+        val list = current.normalizedOrder.toMutableList()
+        val idx = list.indexOf(section)
+        if (idx < 0) return current
+        val target = (idx + delta).coerceIn(0, list.lastIndex)
+        if (target == idx) return current
+        list.removeAt(idx)
+        list.add(target, section)
+        return current.copy(sectionOrder = list)
+    }
+
+    fun toggleVisibility(
+        current: HomeCustomization,
+        section: HomeSectionType
+    ): HomeCustomization {
+        val hidden = current.hiddenSections.toMutableSet()
+        if (hidden.contains(section)) {
+            hidden.remove(section)
+        } else {
+            // En az 1 bölüm görünür kalmalı
+            val remainingVisible = current.normalizedOrder.count { it != section && !hidden.contains(it) }
+            if (remainingVisible <= 0) return current
+            hidden.add(section)
+        }
+        return current.copy(hiddenSections = hidden)
+    }
+
+    fun sanitizeMotto(raw: String): String =
+        raw.replace('\n', ' ').replace('\r', ' ').trim().take(MAX_MOTTO_LENGTH)
+
+    fun serialize(config: HomeCustomization): String {
+        val orderStr = config.normalizedOrder.joinToString(",") { it.name }
+        val hiddenStr = config.hiddenSections.joinToString(",") { it.name }
+        val mottoClean = sanitizeMotto(config.customMotto)
+        return buildString {
+            append("order=").append(orderStr).append('\n')
+            append("hidden=").append(hiddenStr).append('\n')
+            append("theme=").append(config.themePreset.name).append('\n')
+            append("compact=").append(config.compactMode).append('\n')
+            append("motto=").append(mottoClean)
+        }
+    }
+
+    fun deserialize(raw: String?): HomeCustomization {
+        if (raw.isNullOrBlank()) return HomeCustomization()
+        val map = mutableMapOf<String, String>()
+        raw.lineSequence().forEach { line ->
+            val eq = line.indexOf('=')
+            if (eq > 0) {
+                map[line.substring(0, eq)] = line.substring(eq + 1)
+            }
+        }
+        val order = map["order"]
+            ?.split(',')
+            ?.mapNotNull { name -> HomeSectionType.entries.firstOrNull { it.name == name } }
+            ?.takeIf { it.isNotEmpty() }
+            ?: HomeSectionType.entries
+
+        val hidden = map["hidden"]
+            ?.split(',')
+            ?.mapNotNull { name -> HomeSectionType.entries.firstOrNull { it.name == name } }
+            ?.toSet()
+            ?: emptySet()
+
+        val theme = map["theme"]
+            ?.let { name -> HomeThemePreset.entries.firstOrNull { it.name == name } }
+            ?: HomeThemePreset.ROMANTIC_CORAL
+
+        val compact = map["compact"] == "true"
+        val motto = sanitizeMotto(map["motto"].orEmpty())
+
+        val candidate = HomeCustomization(
+            sectionOrder = order,
+            hiddenSections = hidden,
+            themePreset = theme,
+            customMotto = motto,
+            compactMode = compact
+        )
+        // Bozuk/tüm bölümleri gizli kayıt geldiyse ilk bölümü tekrar aç
+        return if (candidate.hiddenSections.size >= HomeSectionType.entries.size) {
+            candidate.copy(hiddenSections = emptySet())
+        } else {
+            candidate
+        }
     }
 }
