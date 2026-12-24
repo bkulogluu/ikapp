@@ -32,6 +32,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.ikapp.core.data.RepoResult
 import com.example.ikapp.core.designsystem.IkappIcons
+import com.example.ikapp.core.designsystem.SettingsCircleButton
 import com.example.ikapp.core.model.DailyPhotoItem
 import com.example.ikapp.core.model.DoodleItem
 import com.example.ikapp.core.model.VoiceNoteItem
@@ -68,6 +69,7 @@ fun MomentsHubScreen(
     onDeleteVoiceNote: suspend (noteId: String) -> RepoResult<Unit>,
     onToggleVoiceNoteFavorite: suspend (noteId: String) -> RepoResult<Boolean>,
     onSimulatePartnerVoiceNote: (lockedForFuture: Boolean) -> Unit,
+    onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     var showFavoritesOnly by remember { mutableStateOf(false) }
@@ -103,38 +105,44 @@ fun MomentsHubScreen(
                     )
                 }
 
-                if (supportsFavorites) {
-                    Spacer(Modifier.width(10.dp))
-                    Surface(
-                        onClick = { showFavoritesOnly = !showFavoritesOnly },
-                        shape = RoundedCornerShape(24.dp),
-                        color = if (showFavoritesOnly) PrimaryCoral else Color.White.copy(alpha = 0.88f),
-                        border = BorderStroke(
-                            1.dp,
-                            if (showFavoritesOnly) PrimaryCoral else Color(0xCCFFFFFF)
-                        ),
-                        shadowElevation = if (showFavoritesOnly) 6.dp else 2.dp
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                Spacer(Modifier.width(8.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (supportsFavorites) {
+                        Surface(
+                            onClick = { showFavoritesOnly = !showFavoritesOnly },
+                            shape = RoundedCornerShape(24.dp),
+                            color = if (showFavoritesOnly) PrimaryCoral else Color.White.copy(alpha = 0.88f),
+                            border = BorderStroke(
+                                1.dp,
+                                if (showFavoritesOnly) PrimaryCoral else Color(0xCCFFFFFF)
+                            ),
+                            shadowElevation = if (showFavoritesOnly) 6.dp else 4.dp
                         ) {
-                            Icon(
-                                imageVector = if (showFavoritesOnly) IkappIcons.Heart else IkappIcons.HeartOutline,
-                                contentDescription = "Favoriler filtresi",
-                                tint = if (showFavoritesOnly) Color.White else PrimaryCoral,
-                                modifier = Modifier.size(17.dp)
-                            )
-                            Text(
-                                text = "$activeFavoriteCount",
-                                style = MaterialTheme.typography.labelMedium.copy(
-                                    color = if (showFavoritesOnly) Color.White else InkPrimary,
-                                    fontWeight = FontWeight.Bold
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (showFavoritesOnly) IkappIcons.Heart else IkappIcons.HeartOutline,
+                                    contentDescription = "Favoriler filtresi",
+                                    tint = if (showFavoritesOnly) Color.White else PrimaryCoral,
+                                    modifier = Modifier.size(17.dp)
                                 )
-                            )
+                                Text(
+                                    text = "$activeFavoriteCount",
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        color = if (showFavoritesOnly) Color.White else InkPrimary,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                )
+                            }
                         }
                     }
+                    SettingsCircleButton(onClick = onOpenSettings)
                 }
             }
 

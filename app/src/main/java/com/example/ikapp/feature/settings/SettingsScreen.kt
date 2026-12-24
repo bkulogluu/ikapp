@@ -59,6 +59,7 @@ import com.example.ikapp.core.designsystem.CoralPillButton
 import com.example.ikapp.core.designsystem.GlassCard
 import com.example.ikapp.core.designsystem.IkappIcons
 import com.example.ikapp.core.designsystem.SecondaryPillButton
+import com.example.ikapp.core.designsystem.SettingsCircleButton
 import com.example.ikapp.feature.pairing.BackendUrlDialog
 import com.example.ikapp.ui.theme.AccentMint
 import com.example.ikapp.core.model.CityPreset
@@ -152,11 +153,23 @@ fun SettingsScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item {
-            Text(text = "Ayarlar & Gizlilik", style = MaterialTheme.typography.headlineLarge)
-            Text(
-                text = "Profil, konum, widget ve güvenlik tercihlerin",
-                style = MaterialTheme.typography.bodyMedium
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                    Text(text = "Ayarlar & Gizlilik", style = MaterialTheme.typography.headlineLarge)
+                    Text(
+                        text = "Profil, konum, widget ve güvenlik tercihlerin",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                }
+                SettingsCircleButton(
+                    onClick = {},
+                    isSelected = true
+                )
+            }
         }
 
         // Profil & Ruh Hali

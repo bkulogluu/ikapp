@@ -586,6 +586,16 @@ fun TouchTogetherDialog(
         animationSpec = tween(220),
         label = "matchBgTint"
     )
+    val frameBorderColor by animateColorAsState(
+        targetValue = when {
+            isMatched -> MatchedCrimson
+            effectivePartnerHolding -> PartnerCursorPrimary.copy(alpha = 0.85f)
+            myHolding -> MyCursorPrimary.copy(alpha = 0.82f)
+            else -> Color(0xFFA77898)
+        },
+        animationSpec = tween(220),
+        label = "frameBorder"
+    )
 
     val revealProgress = revealAnim.value
     val contentScale = 0.88f + 0.12f * revealProgress
@@ -604,10 +614,6 @@ fun TouchTogetherDialog(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .onSizeChanged { sz ->
-                    viewportWidthPx = sz.width
-                    viewportHeightPx = sz.height
-                }
                 // Dairesel yayılma (circular reveal) + yayılan ışık halkası
                 .drawWithContent {
                     val center = if (revealOrigin != null && revealOrigin != Offset.Unspecified) {
@@ -654,7 +660,20 @@ fun TouchTogetherDialog(
                         )
                     }
                 }
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            Color(0xFFECD6E5),
+                            Color(0xFFE7CCE0),
+                            Color(0xFFDDD1EC)
+                        )
+                    )
+                )
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .padding(10.dp)
         ) {
+            val touchSurfaceShape = RoundedCornerShape(28.dp)
             // TÜM EKRAN BOYUNCA SERBEST KAYDIRMA YÜZEYİ
             Box(
                 modifier = Modifier
@@ -664,6 +683,7 @@ fun TouchTogetherDialog(
                         scaleY = contentScale
                         alpha = (revealProgress * 1.4f).coerceIn(0f, 1f)
                     }
+                    .clip(touchSurfaceShape)
                     .background(
                         Brush.verticalGradient(
                             colors = listOf(
@@ -674,6 +694,15 @@ fun TouchTogetherDialog(
                         )
                     )
                     .background(bgTint)
+                    .border(
+                        width = if (isMatched) 3.dp else 2.2.dp,
+                        color = frameBorderColor,
+                        shape = touchSurfaceShape
+                    )
+                    .onSizeChanged { sz ->
+                        viewportWidthPx = sz.width
+                        viewportHeightPx = sz.height
+                    }
                     .pointerInput(Unit) {
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false)
@@ -970,8 +999,7 @@ fun TouchTogetherDialog(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .fillMaxWidth()
-                        .statusBarsPadding()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                        .padding(horizontal = 14.dp, vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
@@ -1027,8 +1055,7 @@ fun TouchTogetherDialog(
                 Column(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
-                        .navigationBarsPadding()
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                        .padding(horizontal = 14.dp, vertical = 14.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {

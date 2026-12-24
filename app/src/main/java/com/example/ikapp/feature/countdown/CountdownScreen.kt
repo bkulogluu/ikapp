@@ -50,6 +50,7 @@ import com.example.ikapp.core.designsystem.CoralPillButton
 import com.example.ikapp.core.designsystem.GlassCard
 import com.example.ikapp.core.designsystem.IkappIcons
 import com.example.ikapp.core.designsystem.PillTextField
+import com.example.ikapp.core.designsystem.SettingsCircleButton
 import com.example.ikapp.core.model.CountdownEvent
 import com.example.ikapp.core.model.CountdownEventType
 import com.example.ikapp.core.util.IkappFormatters
@@ -72,6 +73,7 @@ fun CountdownScreen(
     onAddEvent: (title: String, type: CountdownEventType, targetMillis: Long, isPrimary: Boolean, note: String) -> Unit,
     onSetPrimary: (String) -> Unit,
     onDeleteEvent: (String) -> Unit,
+    onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val haptic = LocalHapticFeedback.current
@@ -124,12 +126,18 @@ fun CountdownScreen(
                     )
                 }
                 Spacer(Modifier.width(8.dp))
-                CoralPillButton(
-                    text = "Ekle",
-                    leadingIcon = IkappIcons.Plus,
-                    height = 44.dp,
-                    onClick = { showAddDialog = true }
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    CoralPillButton(
+                        text = "Ekle",
+                        leadingIcon = IkappIcons.Plus,
+                        height = 44.dp,
+                        onClick = { showAddDialog = true }
+                    )
+                    SettingsCircleButton(onClick = onOpenSettings)
+                }
             }
         }
 

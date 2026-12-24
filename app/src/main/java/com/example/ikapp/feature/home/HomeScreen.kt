@@ -71,6 +71,7 @@ import com.example.ikapp.core.designsystem.CoupleAvatarIllustration
 import com.example.ikapp.core.designsystem.GlassCard
 import com.example.ikapp.core.designsystem.IkappIcons
 import com.example.ikapp.core.designsystem.PillTextField
+import com.example.ikapp.core.designsystem.SettingsCircleButton
 import com.example.ikapp.core.model.CountdownEvent
 import com.example.ikapp.core.model.CoupleInfo
 import com.example.ikapp.core.model.DailyPhotoItem
@@ -274,22 +275,10 @@ fun HomeScreen(
                         )
                     }
                 }
-                Surface(
+                SettingsCircleButton(
                     onClick = onOpenSettings,
-                    shape = CircleShape,
-                    color = Color.White.copy(alpha = 0.85f),
-                    shadowElevation = 4.dp,
-                    modifier = Modifier.size(44.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = IkappIcons.Shield,
-                            contentDescription = "Güvenlik ve ayarlar",
-                            tint = themeAccent,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                }
+                    accentColor = themeAccent
+                )
             }
         }
 

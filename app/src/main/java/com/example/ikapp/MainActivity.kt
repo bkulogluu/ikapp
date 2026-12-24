@@ -345,7 +345,8 @@ private fun IkappRoot(
                                 onLoadVoiceNoteAudio = repository::loadVoiceNoteAudio,
                                 onDeleteVoiceNote = repository::deleteVoiceNote,
                                 onToggleVoiceNoteFavorite = repository::toggleVoiceNoteFavorite,
-                                onSimulatePartnerVoiceNote = repository::simulatePartnerVoiceNote
+                                onSimulatePartnerVoiceNote = repository::simulatePartnerVoiceNote,
+                                onOpenSettings = { activeTab = MainTab.SETTINGS }
                             )
 
                             MainTab.QUESTION -> DailyQuestionScreen(
@@ -360,7 +361,8 @@ private fun IkappRoot(
                                 onCreateCustomQuestion = repository::createCustomQuestion,
                                 onAnswerCustomQuestion = repository::submitCustomQuestionAnswer,
                                 onDeleteCustomQuestion = repository::deleteCustomQuestion,
-                                onSimulatePartnerCustomAnswer = repository::simulatePartnerCustomAnswer
+                                onSimulatePartnerCustomAnswer = repository::simulatePartnerCustomAnswer,
+                                onOpenSettings = { activeTab = MainTab.SETTINGS }
                             )
 
                             MainTab.COUNTDOWN -> CountdownScreen(
@@ -375,7 +377,8 @@ private fun IkappRoot(
                                 },
                                 onDeleteEvent = { eventId ->
                                     scope.launch { repository.deleteCountdownEvent(eventId) }
-                                }
+                                },
+                                onOpenSettings = { activeTab = MainTab.SETTINGS }
                             )
 
                             MainTab.SETTINGS -> SettingsScreen(

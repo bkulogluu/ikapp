@@ -668,3 +668,28 @@ fun ProgressDots(
         }
     }
 }
+
+@Composable
+fun SettingsCircleButton(
+    onClick: () -> Unit,
+    accentColor: Color = PrimaryCoral,
+    isSelected: Boolean = false,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = if (isSelected) accentColor else Color.White.copy(alpha = 0.88f),
+        shadowElevation = 4.dp,
+        modifier = modifier.size(44.dp)
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = IkappIcons.Settings,
+                contentDescription = "Ayarlar",
+                tint = if (isSelected) Color.White else accentColor,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+    }
+}

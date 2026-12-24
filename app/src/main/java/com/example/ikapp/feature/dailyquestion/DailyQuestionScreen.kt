@@ -46,6 +46,7 @@ import com.example.ikapp.core.designsystem.CoralPillButton
 import com.example.ikapp.core.designsystem.GlassCard
 import com.example.ikapp.core.designsystem.IkappIcons
 import com.example.ikapp.core.designsystem.PillTextField
+import com.example.ikapp.core.designsystem.SettingsCircleButton
 import com.example.ikapp.core.model.CustomQuestionItem
 import com.example.ikapp.core.model.DailyQuestionHistoryItem
 import com.example.ikapp.core.model.DailyQuestionState
@@ -75,6 +76,7 @@ fun DailyQuestionScreen(
     onAnswerCustomQuestion: suspend (String, String) -> RepoResult<Unit>,
     onDeleteCustomQuestion: suspend (String) -> RepoResult<Unit>,
     onSimulatePartnerCustomAnswer: (String) -> Unit,
+    onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     var answerInput by remember { mutableStateOf("") }
@@ -101,13 +103,19 @@ fun DailyQuestionScreen(
                         style = MaterialTheme.typography.bodyMedium
                     )
                 }
-                CoralPillButton(
-                    text = "Soru Sor",
-                    leadingIcon = IkappIcons.Plus,
-                    height = 42.dp,
-                    contentPadding = PaddingValues(horizontal = 14.dp),
-                    onClick = { showAddQuestionDialog = true }
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    CoralPillButton(
+                        text = "Soru Sor",
+                        leadingIcon = IkappIcons.Plus,
+                        height = 42.dp,
+                        contentPadding = PaddingValues(horizontal = 14.dp),
+                        onClick = { showAddQuestionDialog = true }
+                    )
+                    SettingsCircleButton(onClick = onOpenSettings)
+                }
             }
         }
 
