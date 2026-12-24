@@ -319,5 +319,21 @@ class IkappUnitTest {
         assertTrue(TouchSyncPolicy.isBothHoldingSynced(true, true, now - 1_000L, now))
         assertFalse(TouchSyncPolicy.isBothHoldingSynced(false, true, now - 1_000L, now))
         assertFalse(TouchSyncPolicy.isBothHoldingSynced(true, true, now - 5_000L, now))
+
+        // Parmak izi imleç algı dairesi çakışma eşiği (2 * 0.11f = 0.22f)
+        assertEquals(0.22f, TouchSyncPolicy.CURSOR_MATCH_DISTANCE, 0.0001f)
+        assertEquals(0.0f, TouchSyncPolicy.cursorDistance(0.5f, 0.5f, 0.5f, 0.5f), 0.0001f)
+        assertEquals(0.5f, TouchSyncPolicy.cursorDistance(0.1f, 0.2f, 0.4f, 0.6f), 0.0001f)
+
+        // Algı daireleri aynı noktada veya temas sınırında -> titreşim başlar
+        assertTrue(TouchSyncPolicy.areCursorsTouching(true, 0.5f, 0.5f, true, 0.5f, 0.5f))
+        assertTrue(TouchSyncPolicy.areCursorsTouching(true, 0.40f, 0.50f, true, 0.61f, 0.50f))
+        assertTrue(TouchSyncPolicy.areCursorsTouching(true, 0.40f, 0.50f, true, 0.62f, 0.50f))
+
+        // Algı daireleri ayrılınca veya bir taraf parmağını kaldırınca -> titreşim durur
+        assertFalse(TouchSyncPolicy.areCursorsTouching(true, 0.40f, 0.50f, true, 0.63f, 0.50f))
+        assertFalse(TouchSyncPolicy.areCursorsTouching(true, 0.10f, 0.10f, true, 0.90f, 0.90f))
+        assertFalse(TouchSyncPolicy.areCursorsTouching(false, 0.5f, 0.5f, true, 0.5f, 0.5f))
+        assertFalse(TouchSyncPolicy.areCursorsTouching(true, 0.5f, 0.5f, false, 0.5f, 0.5f))
     }
 }

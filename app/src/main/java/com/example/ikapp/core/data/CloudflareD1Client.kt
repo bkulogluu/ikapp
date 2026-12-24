@@ -171,8 +171,13 @@ data class D1PulseDto(
 
 data class D1TouchStateDto(
     val myHolding: Boolean,
+    val myX: Float = 0.5f,
+    val myY: Float = 0.5f,
     val partnerHolding: Boolean,
+    val partnerX: Float = 0.5f,
+    val partnerY: Float = 0.5f,
     val bothHolding: Boolean,
+    val isMatched: Boolean = false,
     val partnerName: String?,
     val partnerHoldStartedAt: Long,
     val serverTime: Long
@@ -679,9 +684,15 @@ class CloudflareD1Client {
     suspend fun updateTouchPresence(
         baseUrl: String,
         token: String,
-        isHolding: Boolean
+        isHolding: Boolean,
+        x: Float = 0.5f,
+        y: Float = 0.5f
     ): RepoResult<D1TouchStateDto> = withContext(Dispatchers.IO) {
-        val body = JSONObject().apply { put("isHolding", isHolding) }
+        val body = JSONObject().apply {
+            put("isHolding", isHolding)
+            put("x", x.coerceIn(0f, 1f).toDouble())
+            put("y", y.coerceIn(0f, 1f).toDouble())
+        }
         when (val res = request("POST", "$baseUrl/touch", token = token, body = body, timeoutMs = 5_000)) {
             is RepoResult.Error -> res
             is RepoResult.Success -> parseTouchResponse(res.data)
@@ -702,8 +713,13 @@ class CloudflareD1Client {
         RepoResult.Success(
             D1TouchStateDto(
                 myHolding = o.optBoolean("myHolding", false),
+                myX = o.optDouble("myX", 0.5).toFloat().coerceIn(0f, 1f),
+                myY = o.optDouble("myY", 0.5).toFloat().coerceIn(0f, 1f),
                 partnerHolding = o.optBoolean("partnerHolding", false),
+                partnerX = o.optDouble("partnerX", 0.5).toFloat().coerceIn(0f, 1f),
+                partnerY = o.optDouble("partnerY", 0.5).toFloat().coerceIn(0f, 1f),
                 bothHolding = o.optBoolean("bothHolding", false),
+                isMatched = o.optBoolean("isMatched", false),
                 partnerName = if (o.isNull("partnerName")) null else o.optString("partnerName").takeIf { it.isNotBlank() },
                 partnerHoldStartedAt = o.optLong("partnerHoldStartedAt", 0L),
                 serverTime = o.optLong("serverTime", System.currentTimeMillis())

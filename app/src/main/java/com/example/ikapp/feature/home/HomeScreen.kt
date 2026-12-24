@@ -104,7 +104,7 @@ fun HomeScreen(
     partnerTouchHolding: Boolean,
     openTouchPadInitially: Boolean,
     onConsumeOpenTouchPad: () -> Unit,
-    onSyncTouch: suspend (isHolding: Boolean) -> RepoResult<TouchSyncState>,
+    onSyncTouch: suspend (isHolding: Boolean, x: Float, y: Float) -> RepoResult<TouchSyncState>,
     onPollTouch: suspend () -> RepoResult<TouchSyncState>,
     onSendNudge: suspend (message: String, emoji: String) -> RepoResult<Unit>,
     onSimulatePartnerNudge: () -> Unit,
@@ -611,69 +611,17 @@ fun HomeScreen(
             }
         }
 
-        // Eş Zamanlı Basılı Tutma ("Birlikte Dokun") Kartı
-        GlassCard(
-            cornerRadius = 28.dp,
-            onClick = { showTouchPad = true },
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(56.dp)
-                        .scale(if (partnerTouchHolding) heartScale else 1f)
-                        .clip(CircleShape)
-                        .background(
-                            if (partnerTouchHolding) {
-                                Brush.linearGradient(listOf(Color(0xFFFF4D6D), Color(0xFFEF7479)))
-                            } else {
-                                Brush.linearGradient(listOf(PrimaryCoralSoft, Color(0xFFFCE2EB)))
-                            }
-                        ),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = IkappIcons.Fingerprint,
-                        contentDescription = "Birlikte Dokun",
-                        tint = if (partnerTouchHolding) Color.White else PrimaryCoral,
-                        modifier = Modifier.size(28.dp)
-                    )
-                }
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(text = "Birlikte Dokun", style = MaterialTheme.typography.titleLarge)
-                        CategoryChipBadge(
-                            label = if (partnerTouchHolding) "Şimdi Aktif 💓" else "Eş Zamanlı",
-                            backgroundColor = if (partnerTouchHolding) PrimaryCoral else PrimaryCoralSoft,
-                            contentColor = if (partnerTouchHolding) Color.White else PrimaryCoral
-                        )
-                    }
-                    Text(
-                        text = if (partnerTouchHolding) {
-                            "${couple.partnerName} şu an basılı tutuyor — hemen dokun!"
-                        } else {
-                            "Aynı anda basılı tutun, telefonlarınız şiddetle birlikte titresin."
-                        },
-                        style = MaterialTheme.typography.bodyMedium,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                Icon(
-                    imageVector = IkappIcons.ChevronRight,
-                    contentDescription = null,
-                    tint = PrimaryCoral,
-                    modifier = Modifier.size(18.dp)
-                )
-            }
-        }
+        // Kare Eş Zamanlı Parmak İzi Dokunma Alanı (İstenildiğinde Tam Ekran Büyütülebilir)
+        TouchTogetherHomeCard(
+            myName = user.displayName,
+            partnerName = couple.partnerName,
+            isRemoteMode = isRemoteMode,
+            initialPartnerHolding = partnerTouchHolding,
+            isActive = !showTouchPad,
+            onSyncTouch = onSyncTouch,
+            onPollTouch = onPollTouch,
+            onExpand = { showTouchPad = true }
+        )
 
         // Birincil Akıllı Geri Sayım Kartı
         GlassCard(

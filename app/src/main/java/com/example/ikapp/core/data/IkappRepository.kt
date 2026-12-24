@@ -104,7 +104,7 @@ interface IkappRepository {
     fun setHapticStrength(strength: HapticStrength)
     fun setNudgeCooldownSeconds(seconds: Int)
     fun setLiveSyncEnabled(enabled: Boolean)
-    suspend fun syncTouchPresence(isHolding: Boolean): RepoResult<TouchSyncState>
+    suspend fun syncTouchPresence(isHolding: Boolean, x: Float = 0.5f, y: Float = 0.5f): RepoResult<TouchSyncState>
     suspend fun pollTouchPresence(): RepoResult<TouchSyncState>
     suspend fun createCustomQuestion(questionText: String, category: String): RepoResult<Unit>
     suspend fun submitCustomQuestionAnswer(questionId: String, answerText: String): RepoResult<Unit>
@@ -930,20 +930,35 @@ class LocalIkappRepository(
         }
     }
 
-    override suspend fun syncTouchPresence(isHolding: Boolean): RepoResult<TouchSyncState> {
+    override suspend fun syncTouchPresence(isHolding: Boolean, x: Float, y: Float): RepoResult<TouchSyncState> {
+        val cx = x.coerceIn(0f, 1f)
+        val cy = y.coerceIn(0f, 1f)
         val baseUrl = _state.value.apiBaseUrl
         val token = _state.value.currentUser?.deviceToken.orEmpty()
         if (baseUrl.isBlank() || token.isBlank()) {
             val partnerHolding = _state.value.partnerTouchHolding
+            val matched = TouchSyncPolicy.areCursorsTouching(
+                myHolding = isHolding,
+                myX = cx,
+                myY = cy,
+                partnerHolding = partnerHolding,
+                partnerX = 0.5f,
+                partnerY = 0.5f
+            )
             return RepoResult.Success(
                 TouchSyncState(
                     myHolding = isHolding,
+                    myX = cx,
+                    myY = cy,
                     partnerHolding = partnerHolding,
-                    bothHolding = isHolding && partnerHolding
+                    partnerX = 0.5f,
+                    partnerY = 0.5f,
+                    bothHolding = isHolding && partnerHolding,
+                    isMatched = matched
                 )
             )
         }
-        return when (val res = d1Client.updateTouchPresence(baseUrl, token, isHolding)) {
+        return when (val res = d1Client.updateTouchPresence(baseUrl, token, isHolding, cx, cy)) {
             is RepoResult.Error -> res
             is RepoResult.Success -> {
                 val d = res.data
@@ -951,8 +966,13 @@ class LocalIkappRepository(
                 RepoResult.Success(
                     TouchSyncState(
                         myHolding = d.myHolding,
+                        myX = d.myX,
+                        myY = d.myY,
                         partnerHolding = d.partnerHolding,
+                        partnerX = d.partnerX,
+                        partnerY = d.partnerY,
                         bothHolding = d.bothHolding,
+                        isMatched = d.isMatched,
                         partnerHoldStartedAtMillis = d.partnerHoldStartedAt
                     )
                 )
@@ -969,7 +989,8 @@ class LocalIkappRepository(
                 TouchSyncState(
                     myHolding = false,
                     partnerHolding = partnerHolding,
-                    bothHolding = false
+                    bothHolding = false,
+                    isMatched = false
                 )
             )
         }
@@ -981,8 +1002,13 @@ class LocalIkappRepository(
                 RepoResult.Success(
                     TouchSyncState(
                         myHolding = d.myHolding,
+                        myX = d.myX,
+                        myY = d.myY,
                         partnerHolding = d.partnerHolding,
+                        partnerX = d.partnerX,
+                        partnerY = d.partnerY,
                         bothHolding = d.bothHolding,
+                        isMatched = d.isMatched,
                         partnerHoldStartedAtMillis = d.partnerHoldStartedAt
                     )
                 )

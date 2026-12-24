@@ -101,12 +101,14 @@ object PartnerNotificationPolicy {
 }
 
 /**
- * Eş zamanlı basılı tutma (Birlikte Dokun) kira süresi ve eşleşme politikası.
+ * Eş zamanlı basılı tutma (Birlikte Dokun) kira süresi, imleç algı dairesi ve eşleşme politikası.
  */
 object TouchSyncPolicy {
     const val HOLD_LEASE_MS = 4_500L
-    const val ACTIVE_HOLD_HEARTBEAT_MS = 450L
-    const val IDLE_POLL_MS = 700L
+    const val ACTIVE_HOLD_HEARTBEAT_MS = 250L
+    const val IDLE_POLL_MS = 650L
+    const val CURSOR_SENSOR_RADIUS = 0.11f
+    const val CURSOR_MATCH_DISTANCE = CURSOR_SENSOR_RADIUS * 2f
 
     fun isPartnerActivelyHolding(
         isHolding: Boolean,
@@ -126,5 +128,24 @@ object TouchSyncPolicy {
         leaseMs: Long = HOLD_LEASE_MS
     ): Boolean {
         return myHolding && isPartnerActivelyHolding(partnerIsHolding, partnerUpdatedAtMillis, nowMillis, leaseMs)
+    }
+
+    fun cursorDistance(x1: Float, y1: Float, x2: Float, y2: Float): Float {
+        val dx = x1 - x2
+        val dy = y1 - y2
+        return kotlin.math.sqrt(dx * dx + dy * dy)
+    }
+
+    fun areCursorsTouching(
+        myHolding: Boolean,
+        myX: Float,
+        myY: Float,
+        partnerHolding: Boolean,
+        partnerX: Float,
+        partnerY: Float,
+        matchDistance: Float = CURSOR_MATCH_DISTANCE
+    ): Boolean {
+        if (!myHolding || !partnerHolding) return false
+        return cursorDistance(myX, myY, partnerX, partnerY) <= matchDistance
     }
 }

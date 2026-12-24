@@ -12,6 +12,7 @@ const MAX_MEDIA_BASE64_LEN = 350_000;
 const NUDGE_COOLDOWN_MS = 3_000;
 const TOUCH_HOLD_LEASE_MS = 4_500;
 const TOUCH_NOTIFY_WINDOW_MS = 15_000;
+const TOUCH_MATCH_DISTANCE = 0.22;
 const ALLOWED_EVENT_TYPES = new Set(["MEETING", "ANNIVERSARY", "BIRTHDAY", "CUSTOM"]);
 const ALLOWED_MOODS = new Set(["HAPPY", "MISSING_YOU", "IN_LOVE", "TIRED", "EXCITED", "CALM"]);
 
@@ -948,11 +949,13 @@ export default {
         });
       }
 
-      // 25) Eş zamanlı basılı tutma (Birlikte Dokun) — ultra düşük gecikmeli durum & kalp atışı
+      // 25) Eş zamanlı basılı tutma (Birlikte Dokun) — imleç koordinatı & yakınlık eşleşmesi
       if (path === "/touch" && (request.method === "POST" || request.method === "GET")) {
         if (request.method === "POST") {
           const body = await request.json().catch(() => ({}));
           const isHolding = body.isHolding === true ? 1 : 0;
+          const posX = sanitizeNumber(body.x, 0.5, 0, 1);
+          const posY = sanitizeNumber(body.y, 0.5, 0, 1);
           const existing = await env.DB.prepare(
             "SELECT is_holding, hold_started_at, updated_at FROM touch_presence WHERE couple_id = ? AND device_token = ?"
           ).bind(me.couple_id, me.device_token).first();
@@ -964,31 +967,49 @@ export default {
           }
 
           await env.DB.prepare(
-            "INSERT INTO touch_presence (couple_id, device_token, display_name, is_holding, hold_started_at, updated_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(couple_id, device_token) DO UPDATE SET display_name = excluded.display_name, is_holding = excluded.is_holding, hold_started_at = excluded.hold_started_at, updated_at = excluded.updated_at"
-          ).bind(me.couple_id, me.device_token, me.display_name, isHolding, holdStartedAt, now).run();
+            "INSERT INTO touch_presence (couple_id, device_token, display_name, is_holding, hold_started_at, pos_x, pos_y, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(couple_id, device_token) DO UPDATE SET display_name = excluded.display_name, is_holding = excluded.is_holding, hold_started_at = excluded.hold_started_at, pos_x = excluded.pos_x, pos_y = excluded.pos_y, updated_at = excluded.updated_at"
+          ).bind(me.couple_id, me.device_token, me.display_name, isHolding, holdStartedAt, posX, posY, now).run();
         }
 
         const rows = await env.DB.prepare(
-          "SELECT device_token, display_name, is_holding, hold_started_at, updated_at FROM touch_presence WHERE couple_id = ?"
+          "SELECT device_token, display_name, is_holding, hold_started_at, pos_x, pos_y, updated_at FROM touch_presence WHERE couple_id = ?"
         ).bind(me.couple_id).all();
         let myHolding = false;
+        let myX = 0.5;
+        let myY = 0.5;
         let partnerHolding = false;
+        let partnerX = 0.5;
+        let partnerY = 0.5;
         let partnerName = null;
         let partnerHoldStartedAt = 0;
         for (const r of rows.results || []) {
           const active = r.is_holding === 1 && now - r.updated_at <= TOUCH_HOLD_LEASE_MS;
+          const rx = sanitizeNumber(r.pos_x, 0.5, 0, 1);
+          const ry = sanitizeNumber(r.pos_y, 0.5, 0, 1);
           if (r.device_token === me.device_token) {
             myHolding = active;
+            myX = rx;
+            myY = ry;
           } else {
             partnerHolding = active;
+            partnerX = rx;
+            partnerY = ry;
             partnerName = r.display_name || null;
             partnerHoldStartedAt = active ? r.hold_started_at : 0;
           }
         }
+        const bothHolding = myHolding && partnerHolding;
+        const distance = Math.hypot(myX - partnerX, myY - partnerY);
+        const isMatched = bothHolding && distance <= TOUCH_MATCH_DISTANCE;
         return json({
           myHolding,
+          myX,
+          myY,
           partnerHolding,
-          bothHolding: myHolding && partnerHolding,
+          partnerX,
+          partnerY,
+          bothHolding,
+          isMatched,
           partnerName,
           partnerHoldStartedAt,
           serverTime: now
