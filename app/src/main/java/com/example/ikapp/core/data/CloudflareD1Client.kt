@@ -1,5 +1,10 @@
 package com.example.ikapp.core.data
 
+import com.example.ikapp.core.model.CalendarAvailability
+import com.example.ikapp.core.model.CalendarCategory
+import com.example.ikapp.core.model.CalendarEventItem
+import com.example.ikapp.core.model.CalendarOwnerScope
+import com.example.ikapp.core.model.CalendarRecurrence
 import com.example.ikapp.core.model.CityPreset
 import com.example.ikapp.core.model.CityPresets
 import com.example.ikapp.core.model.CountdownEvent
@@ -105,6 +110,33 @@ data class D1CustomQuestionDto(
     val partnerAnswer: String?
 )
 
+data class D1RejoinRequestDto(
+    val id: String,
+    val pairCode: String,
+    val displayName: String,
+    val cityName: String,
+    val createdAt: Long,
+    val expiresAt: Long
+)
+
+sealed interface D1JoinRoomResult {
+    data class Joined(val deviceToken: String, val state: D1CoupleStateDto) : D1JoinRoomResult
+    data class PendingApproval(
+        val requestId: String,
+        val requesterToken: String,
+        val pairCode: String,
+        val expiresAt: Long
+    ) : D1JoinRoomResult
+}
+
+sealed interface D1RejoinPollResult {
+    data class Pending(val expiresAt: Long) : D1RejoinPollResult
+    data class Approved(val deviceToken: String, val state: D1CoupleStateDto) : D1RejoinPollResult
+    data object Rejected : D1RejoinPollResult
+    data object Cancelled : D1RejoinPollResult
+    data object Expired : D1RejoinPollResult
+}
+
 data class D1CoupleStateDto(
     val coupleId: String,
     val pairCode: String,
@@ -112,9 +144,12 @@ data class D1CoupleStateDto(
     val pairedAt: Long?,
     val anniversaryAt: Long?,
     val isPaired: Boolean,
+    val partnerConnected: Boolean = true,
     val me: D1MemberDto,
     val partner: D1MemberDto?,
+    val pendingRejoinRequest: D1RejoinRequestDto? = null,
     val countdowns: List<CountdownEvent>,
+    val calendarEvents: List<CalendarEventItem> = emptyList(),
     val todayQuestion: D1QuestionDto,
     val questionHistory: List<D1HistoryDto>,
     val latestDoodleMeta: D1DoodleMetaDto? = null,
@@ -162,6 +197,16 @@ data class D1PulseTouchDto(
     val isMine: Boolean = false
 )
 
+data class D1PulseCalendarDto(
+    val id: String,
+    val isMine: Boolean,
+    val senderName: String,
+    val title: String,
+    val startDateKey: String,
+    val category: String,
+    val createdAt: Long
+)
+
 data class D1PulseDto(
     val serverTime: Long,
     val latestNudge: D1NudgeDto?,
@@ -169,7 +214,9 @@ data class D1PulseDto(
     val latestPhoto: D1PulsePhotoDto?,
     val latestVoice: D1PulseVoiceDto?,
     val latestCustomQuestion: D1PulseCustomQuestionDto?,
-    val activeTouch: D1PulseTouchDto? = null
+    val activeTouch: D1PulseTouchDto? = null,
+    val latestCalendarEvent: D1PulseCalendarDto? = null,
+    val pendingRejoinRequest: D1RejoinRequestDto? = null
 )
 
 data class D1TouchStateDto(
@@ -247,7 +294,7 @@ class CloudflareD1Client {
         mood: MoodType,
         battery: Int,
         dateKey: String
-    ): RepoResult<Pair<String, D1CoupleStateDto>> = withContext(Dispatchers.IO) {
+    ): RepoResult<D1JoinRoomResult> = withContext(Dispatchers.IO) {
         val body = JSONObject().apply {
             put("displayName", displayName)
             put("pairCode", pairCode)
@@ -262,10 +309,64 @@ class CloudflareD1Client {
         when (val res = request("POST", "$baseUrl/pair/join", token = null, body = body)) {
             is RepoResult.Error -> res
             is RepoResult.Success -> runCatching {
-                val token = res.data.getString("deviceToken")
-                val state = D1JsonParser.parseCoupleState(res.data)
-                RepoResult.Success(token to state)
+                RepoResult.Success(D1JsonParser.parseJoinResult(res.data))
             }.getOrElse { RepoResult.Error("Sunucu yanıtı çözümlenemedi.") }
+        }
+    }
+
+    suspend fun pollRejoinStatus(
+        baseUrl: String,
+        requestId: String,
+        requesterToken: String,
+        dateKey: String
+    ): RepoResult<D1RejoinPollResult> = withContext(Dispatchers.IO) {
+        val body = JSONObject().apply {
+            put("requestId", requestId)
+            put("requesterToken", requesterToken)
+            put("dateKey", dateKey)
+        }
+        when (val res = request("POST", "$baseUrl/pair/rejoin/status", token = null, body = body)) {
+            is RepoResult.Error -> res
+            is RepoResult.Success -> runCatching {
+                RepoResult.Success(D1JsonParser.parseRejoinPollResult(res.data))
+            }.getOrElse { RepoResult.Error("Yeniden katılma durumu çözümlenemedi.") }
+        }
+    }
+
+    suspend fun cancelRejoinRequest(
+        baseUrl: String,
+        requestId: String,
+        requesterToken: String
+    ): RepoResult<Unit> = withContext(Dispatchers.IO) {
+        val body = JSONObject().apply {
+            put("requestId", requestId)
+            put("requesterToken", requesterToken)
+        }
+        when (val res = request("POST", "$baseUrl/pair/rejoin/cancel", token = null, body = body)) {
+            is RepoResult.Error -> res
+            is RepoResult.Success -> RepoResult.Success(Unit)
+        }
+    }
+
+    suspend fun approveRejoinRequest(
+        baseUrl: String,
+        token: String,
+        requestId: String
+    ): RepoResult<Unit> = withContext(Dispatchers.IO) {
+        when (val res = request("POST", "$baseUrl/pair/rejoin/$requestId/approve", token = token, body = JSONObject())) {
+            is RepoResult.Error -> res
+            is RepoResult.Success -> RepoResult.Success(Unit)
+        }
+    }
+
+    suspend fun rejectRejoinRequest(
+        baseUrl: String,
+        token: String,
+        requestId: String
+    ): RepoResult<Unit> = withContext(Dispatchers.IO) {
+        when (val res = request("POST", "$baseUrl/pair/rejoin/$requestId/reject", token = token, body = JSONObject())) {
+            is RepoResult.Error -> res
+            is RepoResult.Success -> RepoResult.Success(Unit)
         }
     }
 
@@ -330,6 +431,7 @@ class CloudflareD1Client {
         title: String,
         type: CountdownEventType,
         targetAtMillis: Long,
+        endAtMillis: Long? = null,
         isPrimary: Boolean,
         note: String
     ): RepoResult<String> = withContext(Dispatchers.IO) {
@@ -337,6 +439,9 @@ class CloudflareD1Client {
             put("title", title)
             put("type", type.name)
             put("targetAt", targetAtMillis)
+            if (endAtMillis != null && endAtMillis > targetAtMillis) {
+                put("endAt", endAtMillis)
+            }
             put("isPrimary", isPrimary)
             put("note", note)
         }
@@ -660,6 +765,8 @@ class CloudflareD1Client {
                 val voiceObj = if (o.isNull("latestVoice")) null else o.optJSONObject("latestVoice")
                 val customQObj = if (o.isNull("latestCustomQuestion")) null else o.optJSONObject("latestCustomQuestion")
                 val touchObj = if (o.isNull("activeTouch")) null else o.optJSONObject("activeTouch")
+                val calObj = if (o.isNull("latestCalendarEvent")) null else o.optJSONObject("latestCalendarEvent")
+                val rejoinObj = if (o.isNull("pendingRejoinRequest")) null else o.optJSONObject("pendingRejoinRequest")
 
                 RepoResult.Success(
                     D1PulseDto(
@@ -709,7 +816,19 @@ class CloudflareD1Client {
                                 updatedAt = it.optLong("updatedAt", 0L),
                                 isMine = it.optBoolean("isMine", false)
                             )
-                        }
+                        },
+                        latestCalendarEvent = calObj?.let {
+                            D1PulseCalendarDto(
+                                id = it.getString("id"),
+                                isMine = it.optBoolean("isMine", false),
+                                senderName = it.optString("senderName", "Eşin"),
+                                title = it.optString("title", "Takvim Planı"),
+                                startDateKey = it.optString("startDateKey", ""),
+                                category = it.optString("category", CalendarCategory.DATE_PLAN.name),
+                                createdAt = it.optLong("createdAt", 0L)
+                            )
+                        },
+                        pendingRejoinRequest = D1JsonParser.parseRejoinRequest(rejoinObj)
                     )
                 )
             }.getOrElse { RepoResult.Error("Nabız yanıtı çözümlenemedi.") }
@@ -766,6 +885,58 @@ class CloudflareD1Client {
         )
     }.getOrElse { RepoResult.Error("Dokunma durumu alınamadı.") }
 
+    // ---- Ortak Takvim API Metotları ----
+
+    suspend fun createCalendarEvent(
+        baseUrl: String,
+        token: String,
+        event: CalendarEventItem
+    ): RepoResult<CalendarEventItem> = withContext(Dispatchers.IO) {
+        val body = D1JsonParser.calendarEventToJson(event)
+        when (val res = request("POST", "$baseUrl/calendar", token = token, body = body)) {
+            is RepoResult.Error -> res
+            is RepoResult.Success -> runCatching {
+                RepoResult.Success(D1JsonParser.parseCalendarEvent(res.data.getJSONObject("event")))
+            }.getOrElse { RepoResult.Error("Takvim etkinliği kaydedilemedi.") }
+        }
+    }
+
+    suspend fun updateCalendarEvent(
+        baseUrl: String,
+        token: String,
+        event: CalendarEventItem
+    ): RepoResult<CalendarEventItem> = withContext(Dispatchers.IO) {
+        val body = D1JsonParser.calendarEventToJson(event)
+        when (val res = request("PUT", "$baseUrl/calendar/${event.id}", token = token, body = body)) {
+            is RepoResult.Error -> res
+            is RepoResult.Success -> runCatching {
+                RepoResult.Success(D1JsonParser.parseCalendarEvent(res.data.getJSONObject("event")))
+            }.getOrElse { RepoResult.Error("Takvim etkinliği güncellenemedi.") }
+        }
+    }
+
+    suspend fun toggleCalendarEventCompleted(
+        baseUrl: String,
+        token: String,
+        eventId: String
+    ): RepoResult<Boolean> = withContext(Dispatchers.IO) {
+        when (val res = request("POST", "$baseUrl/calendar/$eventId/toggle", token = token, body = JSONObject())) {
+            is RepoResult.Error -> res
+            is RepoResult.Success -> RepoResult.Success(res.data.optBoolean("isCompleted", false))
+        }
+    }
+
+    suspend fun deleteCalendarEvent(
+        baseUrl: String,
+        token: String,
+        eventId: String
+    ): RepoResult<Unit> = withContext(Dispatchers.IO) {
+        when (val res = request("DELETE", "$baseUrl/calendar/$eventId", token = token, body = null)) {
+            is RepoResult.Error -> res
+            is RepoResult.Success -> RepoResult.Success(Unit)
+        }
+    }
+
     private fun request(
         method: String,
         fullUrl: String,
@@ -813,11 +984,68 @@ class CloudflareD1Client {
 
 object D1JsonParser {
 
+    fun parseRejoinRequest(o: JSONObject?): D1RejoinRequestDto? {
+        if (o == null) return null
+        val id = o.optString("id").takeIf { it.isNotBlank() } ?: return null
+        return D1RejoinRequestDto(
+            id = id,
+            pairCode = o.optString("pairCode", ""),
+            displayName = o.optString("displayName", "Eşin"),
+            cityName = o.optString("cityName", ""),
+            createdAt = o.optLong("createdAt", 0L),
+            expiresAt = o.optLong("expiresAt", 0L)
+        )
+    }
+
+    fun resolveJoinStatusKind(rawStatus: String?): String {
+        return if (rawStatus?.trim()?.uppercase() == "PENDING_APPROVAL") "PENDING_APPROVAL" else "JOINED"
+    }
+
+    fun resolveRejoinPollStatusKind(rawStatus: String?): String {
+        return when (rawStatus?.trim()?.uppercase()) {
+            "PENDING" -> "PENDING"
+            "APPROVED" -> "APPROVED"
+            "REJECTED" -> "REJECTED"
+            "CANCELLED" -> "CANCELLED"
+            else -> "EXPIRED"
+        }
+    }
+
+    fun parseJoinResult(obj: JSONObject): D1JoinRoomResult {
+        if (resolveJoinStatusKind(obj.optString("status", "")) == "PENDING_APPROVAL") {
+            return D1JoinRoomResult.PendingApproval(
+                requestId = obj.getString("requestId"),
+                requesterToken = obj.getString("requesterToken"),
+                pairCode = obj.optString("pairCode", ""),
+                expiresAt = obj.optLong("expiresAt", 0L)
+            )
+        }
+        return D1JoinRoomResult.Joined(
+            deviceToken = obj.getString("deviceToken"),
+            state = parseCoupleState(obj)
+        )
+    }
+
+    fun parseRejoinPollResult(obj: JSONObject): D1RejoinPollResult {
+        return when (resolveRejoinPollStatusKind(obj.optString("status", "EXPIRED"))) {
+            "PENDING" -> D1RejoinPollResult.Pending(expiresAt = obj.optLong("expiresAt", 0L))
+            "APPROVED" -> D1RejoinPollResult.Approved(
+                deviceToken = obj.getString("deviceToken"),
+                state = parseCoupleState(obj)
+            )
+            "REJECTED" -> D1RejoinPollResult.Rejected
+            "CANCELLED" -> D1RejoinPollResult.Cancelled
+            else -> D1RejoinPollResult.Expired
+        }
+    }
+
     fun parseCoupleState(obj: JSONObject): D1CoupleStateDto {
         val cObj = obj.getJSONObject("couple")
         val meObj = obj.getJSONObject("me")
         val partnerObj = if (obj.isNull("partner")) null else obj.optJSONObject("partner")
+        val rejoinObj = if (obj.isNull("pendingRejoinRequest")) null else obj.optJSONObject("pendingRejoinRequest")
         val countdownArr = obj.optJSONArray("countdowns") ?: JSONArray()
+        val calendarArr = obj.optJSONArray("calendarEvents") ?: JSONArray()
         val historyArr = obj.optJSONArray("questionHistory") ?: JSONArray()
         val questionObj = obj.getJSONObject("todayQuestion")
         val doodleMetaObj = if (obj.isNull("latestDoodleMeta")) null else obj.optJSONObject("latestDoodleMeta")
@@ -846,9 +1074,12 @@ object D1JsonParser {
             pairedAt = if (cObj.isNull("pairedAt")) null else cObj.optLong("pairedAt"),
             anniversaryAt = if (cObj.isNull("anniversaryAt")) null else cObj.optLong("anniversaryAt"),
             isPaired = cObj.optBoolean("isPaired", partnerObj != null),
+            partnerConnected = cObj.optBoolean("partnerConnected", partnerObj != null),
             me = parseMember(meObj),
             partner = partnerObj?.let { parseMember(it) },
+            pendingRejoinRequest = parseRejoinRequest(rejoinObj),
             countdowns = parseCountdowns(countdownArr),
+            calendarEvents = parseCalendarEvents(calendarArr),
             todayQuestion = parseQuestion(questionObj),
             questionHistory = parseHistory(historyArr),
             latestDoodleMeta = doodleMetaObj?.let {
@@ -954,6 +1185,7 @@ object D1JsonParser {
                     type = CountdownEventType.entries.firstOrNull { it.name == typeStr }
                         ?: CountdownEventType.CUSTOM,
                     targetAtMillis = o.getLong("targetAt"),
+                    endAtMillis = if (o.isNull("endAt") || !o.has("endAt")) null else o.optLong("endAt").takeIf { it > 0L },
                     isPrimary = o.optBoolean("isPrimary", false),
                     note = o.optString("note", "")
                 )
@@ -1007,5 +1239,62 @@ object D1JsonParser {
                 )
             }
         }
+    }
+
+    fun calendarEventToJson(e: CalendarEventItem): JSONObject = JSONObject().apply {
+        put("id", e.id)
+        put("title", e.title)
+        put("description", e.description)
+        put("location", e.location)
+        put("startDateKey", e.startDateKey)
+        put("endDateKey", e.endDateKey)
+        if (!e.isAllDay && e.startTimeMinutes != null) put("startTimeMinutes", e.startTimeMinutes) else put("startTimeMinutes", JSONObject.NULL)
+        if (!e.isAllDay && e.endTimeMinutes != null) put("endTimeMinutes", e.endTimeMinutes) else put("endTimeMinutes", JSONObject.NULL)
+        put("isAllDay", e.isAllDay)
+        put("category", e.category.name)
+        put("ownerScope", e.ownerScope.name)
+        put("availability", e.availability.name)
+        put("recurrence", e.recurrence.name)
+        put("isCompleted", e.isCompleted)
+        put("createdByName", e.createdByName)
+        put("isCreatedByMe", e.isCreatedByMe)
+        put("createdAtMillis", e.createdAtMillis)
+        put("updatedAtMillis", e.updatedAtMillis)
+    }
+
+    fun parseCalendarEvents(arr: JSONArray): List<CalendarEventItem> = buildList {
+        for (i in 0 until arr.length()) {
+            runCatching { parseCalendarEvent(arr.getJSONObject(i)) }.getOrNull()?.let { add(it) }
+        }
+    }
+
+    fun parseCalendarEvent(o: JSONObject): CalendarEventItem {
+        val catStr = o.optString("category", CalendarCategory.DATE_PLAN.name)
+        val ownerStr = o.optString("ownerScope", CalendarOwnerScope.BOTH.name)
+        val availStr = o.optString("availability", CalendarAvailability.FREE.name)
+        val recStr = o.optString("recurrence", CalendarRecurrence.NONE.name)
+        val isAllDay = o.optBoolean("isAllDay", true)
+        val startKey = o.optString("startDateKey", "")
+        val endKey = o.optString("endDateKey", startKey).ifBlank { startKey }
+        return CalendarEventItem(
+            id = o.getString("id"),
+            title = o.optString("title", "Plan"),
+            description = o.optString("description", ""),
+            location = o.optString("location", ""),
+            startDateKey = startKey,
+            endDateKey = endKey,
+            startTimeMinutes = if (isAllDay || o.isNull("startTimeMinutes")) null else o.optInt("startTimeMinutes"),
+            endTimeMinutes = if (isAllDay || o.isNull("endTimeMinutes")) null else o.optInt("endTimeMinutes"),
+            isAllDay = isAllDay,
+            category = CalendarCategory.entries.firstOrNull { it.name == catStr } ?: CalendarCategory.DATE_PLAN,
+            ownerScope = CalendarOwnerScope.entries.firstOrNull { it.name == ownerStr } ?: CalendarOwnerScope.BOTH,
+            availability = CalendarAvailability.entries.firstOrNull { it.name == availStr } ?: CalendarAvailability.FREE,
+            recurrence = CalendarRecurrence.entries.firstOrNull { it.name == recStr } ?: CalendarRecurrence.NONE,
+            isCompleted = o.optBoolean("isCompleted", false),
+            createdByName = o.optString("createdByName", ""),
+            isCreatedByMe = o.optBoolean("isCreatedByMe", false),
+            createdAtMillis = o.optLong("createdAtMillis", 0L),
+            updatedAtMillis = o.optLong("updatedAtMillis", 0L)
+        )
     }
 }

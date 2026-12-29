@@ -34,7 +34,6 @@ import androidx.compose.ui.unit.dp
 import com.example.ikapp.core.data.RepoResult
 import com.example.ikapp.core.designsystem.IkappIcons
 import com.example.ikapp.core.designsystem.LocalFoldableMetrics
-import com.example.ikapp.core.designsystem.SettingsCircleButton
 import com.example.ikapp.core.model.DailyPhotoItem
 import com.example.ikapp.core.model.DoodleItem
 import com.example.ikapp.core.model.VoiceNoteItem
@@ -71,7 +70,6 @@ fun MomentsHubScreen(
     onDeleteVoiceNote: suspend (noteId: String) -> RepoResult<Unit>,
     onToggleVoiceNoteFavorite: suspend (noteId: String) -> RepoResult<Boolean>,
     onSimulatePartnerVoiceNote: (lockedForFuture: Boolean) -> Unit,
-    onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val foldable = LocalFoldableMetrics.current
@@ -150,7 +148,6 @@ fun MomentsHubScreen(
                             }
                         }
                     }
-                    SettingsCircleButton(onClick = onOpenSettings)
                 }
             }
 

@@ -24,6 +24,7 @@ CREATE TABLE IF NOT EXISTS members (
     mood TEXT NOT NULL DEFAULT 'HAPPY',
     battery INTEGER NOT NULL DEFAULT 100,
     updated_at INTEGER NOT NULL,
+    revoked_at INTEGER,
     UNIQUE (couple_id, role),
     FOREIGN KEY (couple_id) REFERENCES couples(id) ON DELETE CASCADE
 );
@@ -36,6 +37,7 @@ CREATE TABLE IF NOT EXISTS countdowns (
     title TEXT NOT NULL,
     event_type TEXT NOT NULL CHECK (event_type IN ('MEETING', 'ANNIVERSARY', 'BIRTHDAY', 'CUSTOM')),
     target_at INTEGER NOT NULL,
+    end_at INTEGER,
     is_primary INTEGER NOT NULL DEFAULT 0 CHECK (is_primary IN (0, 1)),
     note TEXT NOT NULL DEFAULT '',
     created_by TEXT NOT NULL,
@@ -191,3 +193,53 @@ CREATE TABLE IF NOT EXISTS favorite_doodles (
 );
 
 CREATE INDEX IF NOT EXISTS idx_favorite_doodles_couple ON favorite_doodles(couple_id, created_at DESC);
+
+-- Ortak çift takvimi (sınav, iş, izin, tatil, buluşma ve tekrarlayan planlar)
+CREATE TABLE IF NOT EXISTS calendar_events (
+    id TEXT PRIMARY KEY,
+    couple_id TEXT NOT NULL,
+    device_token TEXT NOT NULL,
+    created_by_name TEXT NOT NULL,
+    title TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    location TEXT NOT NULL DEFAULT '',
+    start_date TEXT NOT NULL,
+    end_date TEXT NOT NULL,
+    start_time_min INTEGER,
+    end_time_min INTEGER,
+    is_all_day INTEGER NOT NULL DEFAULT 1 CHECK (is_all_day IN (0, 1)),
+    category TEXT NOT NULL CHECK (category IN ('MEETING', 'DATE_PLAN', 'EXAM', 'WORK', 'HOLIDAY', 'SPECIAL', 'REMINDER')),
+    owner_role TEXT NOT NULL CHECK (owner_role IN ('BOTH', 'a', 'b')),
+    availability TEXT NOT NULL CHECK (availability IN ('FREE', 'BUSY', 'TENTATIVE')),
+    recurrence TEXT NOT NULL DEFAULT 'NONE' CHECK (recurrence IN ('NONE', 'WEEKLY', 'MONTHLY', 'YEARLY')),
+    is_completed INTEGER NOT NULL DEFAULT 0 CHECK (is_completed IN (0, 1)),
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    FOREIGN KEY (couple_id) REFERENCES couples(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_calendar_events_couple_date ON calendar_events(couple_id, start_date, end_date);
+
+-- Mevcut oturuma 6 haneli kod + eş onayı ile yeniden katılma istekleri
+CREATE TABLE IF NOT EXISTS rejoin_requests (
+    id TEXT PRIMARY KEY,
+    couple_id TEXT NOT NULL,
+    pair_code TEXT NOT NULL,
+    requester_token TEXT NOT NULL,
+    display_name TEXT NOT NULL,
+    city_name TEXT NOT NULL DEFAULT 'İstanbul',
+    lat REAL NOT NULL DEFAULT 41.0082,
+    lng REAL NOT NULL DEFAULT 28.9784,
+    timezone TEXT NOT NULL DEFAULT 'Europe/Istanbul',
+    mood TEXT NOT NULL DEFAULT 'HAPPY',
+    battery INTEGER NOT NULL DEFAULT 100,
+    status TEXT NOT NULL CHECK (status IN ('PENDING', 'APPROVED', 'REJECTED', 'CANCELLED')),
+    assigned_device_token TEXT,
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL,
+    resolved_at INTEGER,
+    FOREIGN KEY (couple_id) REFERENCES couples(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_rejoin_requests_couple_status
+    ON rejoin_requests(couple_id, status, created_at DESC);

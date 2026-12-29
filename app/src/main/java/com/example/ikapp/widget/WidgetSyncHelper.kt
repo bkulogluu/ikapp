@@ -6,7 +6,9 @@ import android.content.ComponentName
 import android.content.Context
 import com.example.ikapp.core.data.BackendConfig
 import com.example.ikapp.core.data.CloudflareD1Client
+import com.example.ikapp.core.data.CalendarPolicy
 import com.example.ikapp.core.data.D1DoodleMetaDto
+import com.example.ikapp.core.data.D1PulseCalendarDto
 import com.example.ikapp.core.data.D1PulseCustomQuestionDto
 import com.example.ikapp.core.data.D1PulseDto
 import com.example.ikapp.core.data.D1PulsePhotoDto
@@ -49,6 +51,8 @@ object WidgetSyncHelper {
     private const val KEY_NOTIFIED_VOICE_TS = "p2_notified_voice_ts"
     private const val KEY_NOTIFIED_CUSTOM_Q_TS = "p2_notified_custom_q_ts"
     private const val KEY_NOTIFIED_TOUCH_TS = "p2_notified_touch_ts"
+    private const val KEY_NOTIFIED_CALENDAR_ID = "p2_last_calendar_event_id"
+    private const val KEY_NOTIFIED_REJOIN_ID = "p2_notified_rejoin_id"
     private const val KEY_LAST_PULSE_AT = "p2_last_pulse_at"
 
     fun schedulePeriodicSync(context: Context) {
@@ -80,6 +84,8 @@ object WidgetSyncHelper {
             .remove(KEY_NOTIFIED_VOICE_TS)
             .remove(KEY_NOTIFIED_CUSTOM_Q_TS)
             .remove(KEY_NOTIFIED_TOUCH_TS)
+            .remove(KEY_NOTIFIED_CALENDAR_ID)
+            .remove(KEY_NOTIFIED_REJOIN_ID)
             .remove(KEY_LAST_PULSE_AT)
             .apply()
     }
@@ -105,10 +111,27 @@ object WidgetSyncHelper {
         val lastVoiceTs = prefs.getLong(KEY_NOTIFIED_VOICE_TS, 0L)
         val lastCustomQTs = prefs.getLong(KEY_NOTIFIED_CUSTOM_Q_TS, 0L)
         val lastTouchTs = prefs.getLong(KEY_NOTIFIED_TOUCH_TS, 0L)
+        val lastCalendarId = prefs.getString(KEY_NOTIFIED_CALENDAR_ID, null)
+        val lastRejoinId = prefs.getString(KEY_NOTIFIED_REJOIN_ID, null)
 
         val editor = prefs.edit()
         val now = System.currentTimeMillis()
         editor.putLong(KEY_LAST_PULSE_AT, now)
+
+        // Yeniden katılma onayı isteği baseline hazır olmasa bile derhal bildirim gönderir
+        pulse.pendingRejoinRequest?.let { req ->
+            if (req.id != lastRejoinId) {
+                HapticAndNotificationHelper.triggerHeartbeatHaptic(appCtx)
+                HapticAndNotificationHelper.showPartnerNotification(
+                    context = appCtx,
+                    id = PartnerNotificationPolicy.uniqueNotificationId("rejoin", req.id),
+                    title = "🔑 ${req.displayName} oturuma katılmak istiyor",
+                    body = "Oda ${req.pairCode} için yeniden giriş isteğini onaylamak için dokun",
+                    openSection = HapticAndNotificationHelper.SECTION_REJOIN
+                )
+                editor.putString(KEY_NOTIFIED_REJOIN_ID, req.id)
+            }
+        }
 
         if (!baselineReady) {
             pulse.latestNudge?.let { editor.putString(KEY_NOTIFIED_NUDGE_ID, it.id) }
@@ -117,6 +140,7 @@ object WidgetSyncHelper {
             pulse.latestVoice?.let { editor.putLong(KEY_NOTIFIED_VOICE_TS, it.createdAt) }
             pulse.latestCustomQuestion?.let { editor.putLong(KEY_NOTIFIED_CUSTOM_Q_TS, it.createdAt) }
             pulse.activeTouch?.let { editor.putLong(KEY_NOTIFIED_TOUCH_TS, it.holdStartedAt) }
+            pulse.latestCalendarEvent?.let { editor.putString(KEY_NOTIFIED_CALENDAR_ID, it.id) }
             editor.putBoolean(KEY_SYNC_BASELINE_READY, true).apply()
             return@withLock
         }
@@ -213,6 +237,22 @@ object WidgetSyncHelper {
             }
             if (t.holdStartedAt > lastTouchTs) {
                 editor.putLong(KEY_NOTIFIED_TOUCH_TS, t.holdStartedAt)
+            }
+        }
+
+        pulse.latestCalendarEvent?.let { cal ->
+            if (PartnerNotificationPolicy.shouldNotifyById(true, cal.isMine, cal.id, lastCalendarId)) {
+                val dateLabel = CalendarPolicy.formatShortTurkishDate(cal.startDateKey)
+                HapticAndNotificationHelper.showPartnerNotification(
+                    context = appCtx,
+                    id = PartnerNotificationPolicy.uniqueNotificationId("calendar", cal.id),
+                    title = "${cal.senderName} takvime plan ekledi 📅",
+                    body = "${cal.title} • $dateLabel",
+                    openSection = HapticAndNotificationHelper.SECTION_CALENDAR
+                )
+            }
+            if (cal.id != lastCalendarId) {
+                editor.putString(KEY_NOTIFIED_CALENDAR_ID, cal.id)
             }
         }
 
@@ -408,6 +448,17 @@ object WidgetSyncHelper {
                     createdAt = q.createdAt
                 )
             }
+            val newestCalendarPulse = dto.calendarEvents.maxByOrNull { it.createdAtMillis }?.let { cal ->
+                D1PulseCalendarDto(
+                    id = cal.id,
+                    isMine = cal.isCreatedByMe,
+                    senderName = cal.createdByName,
+                    title = cal.title,
+                    startDateKey = cal.startDateKey,
+                    category = cal.category.name,
+                    createdAt = cal.createdAtMillis
+                )
+            }
             processPulseNotifications(
                 context = appCtx,
                 pulse = D1PulseDto(
@@ -424,7 +475,9 @@ object WidgetSyncHelper {
                     },
                     latestPhoto = newestPhotoPulse,
                     latestVoice = newestVoicePulse,
-                    latestCustomQuestion = newestCustomQPulse
+                    latestCustomQuestion = newestCustomQPulse,
+                    latestCalendarEvent = newestCalendarPulse,
+                    pendingRejoinRequest = dto.pendingRejoinRequest
                 )
             )
         }

@@ -3,6 +3,7 @@ package com.example.ikapp.feature.moments
 import android.Manifest
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
@@ -36,6 +37,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -103,11 +105,66 @@ fun DailyPhotoTabContent(
 
     var pendingUri by remember { mutableStateOf<Uri?>(null) }
     var pendingBase64 by remember { mutableStateOf<String?>(null) }
+    var pendingSavePhoto by remember { mutableStateOf<DailyPhotoItem?>(null) }
     var fullscreenPhotoId by remember { mutableStateOf<String?>(null) }
+    var fullscreenFeedback by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
     var captionInput by remember { mutableStateOf("") }
     var uploading by remember { mutableStateOf(false) }
     var statusMsg by remember { mutableStateOf<String?>(null) }
     var isError by remember { mutableStateOf(false) }
+
+    LaunchedEffect(fullscreenFeedback) {
+        if (fullscreenFeedback != null) {
+            kotlinx.coroutines.delay(2400L)
+            fullscreenFeedback = null
+        }
+    }
+
+    fun performGallerySave(item: DailyPhotoItem) {
+        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+        scope.launch {
+            val saved = withContext(Dispatchers.IO) {
+                MediaHelper.saveBase64ImageToGallery(context, item.imageBase64, "ikapp_${item.dateKey}")
+            }
+            val msg = if (saved) "Fotoğraf galeriye kaydedildi ✓" else "Fotoğraf galeriye kaydedilemedi."
+            isError = !saved
+            statusMsg = msg
+            if (fullscreenPhotoId != null) {
+                fullscreenFeedback = msg to !saved
+            }
+        }
+    }
+
+    val storagePermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val item = pendingSavePhoto
+        pendingSavePhoto = null
+        if (granted && item != null) {
+            performGallerySave(item)
+        } else {
+            isError = true
+            val msg = "Kaydetmek için depolama izni gerekiyor."
+            statusMsg = msg
+            if (fullscreenPhotoId != null) {
+                fullscreenFeedback = msg to true
+            }
+        }
+    }
+
+    val savePhotoToGalleryAction: (DailyPhotoItem) -> Unit = { item ->
+        val needsLegacyPerm = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.WRITE_EXTERNAL_STORAGE
+            ) != PackageManager.PERMISSION_GRANTED
+        if (needsLegacyPerm) {
+            pendingSavePhoto = item
+            storagePermLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        } else {
+            performGallerySave(item)
+        }
+    }
 
     val favoritePhotos = remember(photos) { photos.filter { it.isFavorite } }
 
@@ -220,6 +277,7 @@ fun DailyPhotoTabContent(
                                     photo = item,
                                     emptyText = "",
                                     onToggleFavorite = toggleFavAction,
+                                    onSaveToGallery = savePhotoToGalleryAction,
                                     onOpenFullscreen = { fullscreenPhotoId = it },
                                     modifier = Modifier.weight(1f)
                                 )
@@ -257,6 +315,7 @@ fun DailyPhotoTabContent(
                             photo = myToday,
                             emptyText = "Kareni paylaş",
                             onToggleFavorite = toggleFavAction,
+                            onSaveToGallery = savePhotoToGalleryAction,
                             onOpenFullscreen = { fullscreenPhotoId = it },
                             modifier = Modifier.weight(1f)
                         )
@@ -265,6 +324,7 @@ fun DailyPhotoTabContent(
                             photo = partnerToday,
                             emptyText = "Bekleniyor...",
                             onToggleFavorite = toggleFavAction,
+                            onSaveToGallery = savePhotoToGalleryAction,
                             onOpenFullscreen = { fullscreenPhotoId = it },
                             modifier = Modifier.weight(1f)
                         )
@@ -351,6 +411,7 @@ fun DailyPhotoTabContent(
                                     photo = item,
                                     emptyText = "",
                                     onToggleFavorite = toggleFavAction,
+                                    onSaveToGallery = savePhotoToGalleryAction,
                                     onOpenFullscreen = { fullscreenPhotoId = it },
                                     modifier = Modifier.weight(1f)
                                 )
@@ -469,6 +530,21 @@ fun DailyPhotoTabContent(
 
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Surface(
+                            onClick = { savePhotoToGalleryAction(fullPhoto) },
+                            shape = CircleShape,
+                            color = Color(0x33FFFFFF),
+                            modifier = Modifier.size(42.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = IkappIcons.Download,
+                                    contentDescription = "Galeriye kaydet",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(21.dp)
+                                )
+                            }
+                        }
+                        Surface(
                             onClick = { toggleFavAction(fullPhoto.id) },
                             shape = CircleShape,
                             color = Color(0x33FFFFFF),
@@ -498,6 +574,25 @@ fun DailyPhotoTabContent(
                                 )
                             }
                         }
+                    }
+                }
+
+                fullscreenFeedback?.let { (fbMsg, fbError) ->
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = if (fbError) ErrorRose.copy(alpha = 0.92f) else SuccessGreen.copy(alpha = 0.92f),
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = 68.dp, start = 20.dp, end = 20.dp)
+                    ) {
+                        Text(
+                            text = fbMsg,
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold
+                            ),
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp)
+                        )
                     }
                 }
 
@@ -665,6 +760,7 @@ private fun TodayPhotoSlot(
     photo: DailyPhotoItem?,
     emptyText: String,
     onToggleFavorite: (String) -> Unit,
+    onSaveToGallery: (DailyPhotoItem) -> Unit,
     onOpenFullscreen: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -704,9 +800,26 @@ private fun TodayPhotoSlot(
                 ) {
                     Icon(
                         imageVector = if (photo.isFavorite) IkappIcons.Heart else IkappIcons.HeartOutline,
-                        contentDescription = if (photo.isFavorite) "Favoriden çıkar" else "Favoriye ekle",
+                        contentDescription = if (photo.isFavorite) "Favoriden çıkar" else "Favorile",
                         tint = if (photo.isFavorite) PrimaryCoral else InkSecondary,
                         modifier = Modifier.size(18.dp)
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(8.dp)
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xCCFFFFFF))
+                        .clickable { onSaveToGallery(photo) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = IkappIcons.Download,
+                        contentDescription = "Galeriye kaydet",
+                        tint = InkPrimary,
+                        modifier = Modifier.size(17.dp)
                     )
                 }
             } else {

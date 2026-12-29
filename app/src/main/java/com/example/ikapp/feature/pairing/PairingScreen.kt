@@ -47,6 +47,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.ikapp.core.data.JoinPairOutcome
+import com.example.ikapp.core.data.RejoinPollOutcome
 import com.example.ikapp.core.data.RepoResult
 import com.example.ikapp.core.designsystem.CategoryChipBadge
 import com.example.ikapp.core.designsystem.CoralPillButton
@@ -58,6 +60,7 @@ import com.example.ikapp.core.designsystem.PastelGradientBackground
 import com.example.ikapp.core.designsystem.PillTextField
 import com.example.ikapp.core.designsystem.SecondaryPillButton
 import com.example.ikapp.core.model.PairingCodeInfo
+import com.example.ikapp.core.model.PendingRejoinRequest
 import com.example.ikapp.core.util.IkappFormatters
 import com.example.ikapp.ui.theme.AccentMint
 import com.example.ikapp.ui.theme.ErrorRose
@@ -80,9 +83,12 @@ fun PairingScreen(
     apiBaseUrl: String,
     isSyncing: Boolean,
     activeCode: PairingCodeInfo?,
+    pendingRejoinRequest: PendingRejoinRequest?,
     onGenerateCode: suspend (displayName: String) -> RepoResult<PairingCodeInfo>,
     onRefreshCode: suspend () -> RepoResult<PairingCodeInfo>,
-    onJoinWithCode: suspend (displayName: String, code: String) -> RepoResult<*>,
+    onJoinWithCode: suspend (displayName: String, code: String) -> RepoResult<JoinPairOutcome>,
+    onPollRejoinStatus: suspend () -> RepoResult<RejoinPollOutcome>,
+    onCancelRejoin: suspend () -> RepoResult<Unit>,
     onConfigureBackend: suspend (String) -> RepoResult<Unit>,
     onClearBackend: () -> Unit,
     onDemoPair: (displayName: String) -> Unit,
@@ -104,6 +110,38 @@ fun PairingScreen(
         while (true) {
             nowMillis = System.currentTimeMillis()
             delay(1000L)
+        }
+    }
+
+    LaunchedEffect(pendingRejoinRequest?.requestId) {
+        if (pendingRejoinRequest == null) return@LaunchedEffect
+        selectedTab = 0
+        while (true) {
+            when (val res = onPollRejoinStatus()) {
+                is RepoResult.Success -> when (res.data) {
+                    RejoinPollOutcome.Pending -> Unit
+                    is RejoinPollOutcome.Approved -> {
+                        isError = false
+                        feedbackMessage = null
+                        break
+                    }
+                    RejoinPollOutcome.Rejected -> {
+                        isError = true
+                        feedbackMessage = "Eşin yeniden giriş isteğini reddetti."
+                        break
+                    }
+                    RejoinPollOutcome.Expired -> {
+                        isError = true
+                        feedbackMessage = "Yeniden giriş isteğinin süresi doldu. Tekrar deneyebilirsin."
+                        break
+                    }
+                    RejoinPollOutcome.Cancelled -> {
+                        break
+                    }
+                }
+                is RepoResult.Error -> Unit
+            }
+            delay(2_500L)
         }
     }
 
@@ -196,41 +234,125 @@ fun PairingScreen(
             Spacer(Modifier.height(16.dp))
 
             if (selectedTab == 0) {
+                val pending = pendingRejoinRequest
                 GlassCard(modifier = Modifier.fillMaxWidth()) {
-                    Text(
-                        text = "Eşinin gönderdiği 6 haneli kod",
-                        style = MaterialTheme.typography.titleMedium,
-                        modifier = Modifier.align(Alignment.CenterHorizontally)
-                    )
-                    Spacer(Modifier.height(16.dp))
-                    OtpCodeInput(
-                        code = enteredCode,
-                        onCodeChange = {
-                            enteredCode = it
-                            feedbackMessage = null
+                    if (pending != null) {
+                        val remainingMs = (pending.expiresAtMillis - nowMillis).coerceAtLeast(0L)
+                        val formattedCode = if (pending.pairCode.length == 6) {
+                            "${pending.pairCode.substring(0, 3)} ${pending.pairCode.substring(3, 6)}"
+                        } else {
+                            pending.pairCode
                         }
-                    )
-                    Spacer(Modifier.height(18.dp))
-                    CoralPillButton(
-                        text = if (isSyncing) "Bağlanıyor..." else "Giriş Yap & Bağlan",
-                        leadingIcon = IkappIcons.Heart,
-                        enabled = enteredCode.length == 6 && !isSyncing,
-                        onClick = {
-                            scope.launch {
-                                when (val res = onJoinWithCode(displayName, enteredCode)) {
-                                    is RepoResult.Error -> {
-                                        isError = true
-                                        feedbackMessage = res.message
-                                    }
-                                    is RepoResult.Success -> {
-                                        isError = false
-                                        feedbackMessage = null
+                        Box(
+                            modifier = Modifier
+                                .size(54.dp)
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(PrimaryCoralSoft)
+                                .align(Alignment.CenterHorizontally),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = IkappIcons.Key,
+                                contentDescription = null,
+                                tint = PrimaryCoral,
+                                modifier = Modifier.size(26.dp)
+                            )
+                        }
+                        Spacer(Modifier.height(12.dp))
+                        Text(
+                            text = "Eşinin Onayı Bekleniyor",
+                            style = MaterialTheme.typography.titleLarge,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = formattedCode,
+                            style = MaterialTheme.typography.headlineMedium.copy(
+                                letterSpacing = 4.sp,
+                                color = PrimaryCoral
+                            ),
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = "Bu kodda aktif bir oturum bulundu. Eşin onay verdiğinde otomatik olarak ortak alanınıza bağlanacaksın.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        Row(
+                            modifier = Modifier.align(Alignment.CenterHorizontally),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = IkappIcons.Clock,
+                                contentDescription = null,
+                                tint = PrimaryCoral,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "Kalan süre: ${IkappFormatters.formatMmSs(remainingMs)}",
+                                style = MaterialTheme.typography.labelMedium.copy(color = PrimaryCoral)
+                            )
+                        }
+                        Spacer(Modifier.height(16.dp))
+                        SecondaryPillButton(
+                            text = "İsteği İptal Et",
+                            onClick = {
+                                scope.launch {
+                                    onCancelRejoin()
+                                    isError = false
+                                    feedbackMessage = "Yeniden giriş isteği iptal edildi."
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    } else {
+                        Text(
+                            text = "Eşinin gönderdiği 6 haneli kod",
+                            style = MaterialTheme.typography.titleMedium,
+                            modifier = Modifier.align(Alignment.CenterHorizontally)
+                        )
+                        Spacer(Modifier.height(16.dp))
+                        OtpCodeInput(
+                            code = enteredCode,
+                            onCodeChange = {
+                                enteredCode = it
+                                feedbackMessage = null
+                            }
+                        )
+                        Spacer(Modifier.height(18.dp))
+                        CoralPillButton(
+                            text = if (isSyncing) "Bağlanıyor..." else "Giriş Yap & Bağlan",
+                            leadingIcon = IkappIcons.Heart,
+                            enabled = enteredCode.length == 6 && !isSyncing,
+                            onClick = {
+                                scope.launch {
+                                    when (val res = onJoinWithCode(displayName, enteredCode)) {
+                                        is RepoResult.Error -> {
+                                            isError = true
+                                            feedbackMessage = res.message
+                                        }
+                                        is RepoResult.Success -> when (res.data) {
+                                            is JoinPairOutcome.Joined -> {
+                                                isError = false
+                                                feedbackMessage = null
+                                            }
+                                            is JoinPairOutcome.PendingApproval -> {
+                                                isError = false
+                                                feedbackMessage = null
+                                            }
+                                        }
                                     }
                                 }
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
                 }
             } else {
                 val codeText = activeCode?.code

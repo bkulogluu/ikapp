@@ -4,6 +4,12 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.BatteryManager
+import com.example.ikapp.core.model.CalendarAvailability
+import com.example.ikapp.core.model.CalendarCategory
+import com.example.ikapp.core.model.CalendarCustomization
+import com.example.ikapp.core.model.CalendarEventItem
+import com.example.ikapp.core.model.CalendarOwnerScope
+import com.example.ikapp.core.model.CalendarRecurrence
 import com.example.ikapp.core.model.CityPreset
 import com.example.ikapp.core.model.CityPresets
 import com.example.ikapp.core.model.CountdownEvent
@@ -18,9 +24,11 @@ import com.example.ikapp.core.model.DoodleWidgetSnapshot
 import com.example.ikapp.core.model.HapticStrength
 import com.example.ikapp.core.model.HomeCustomization
 import com.example.ikapp.core.model.IkappUiState
+import com.example.ikapp.core.model.IncomingRejoinRequest
 import com.example.ikapp.core.model.MoodType
 import com.example.ikapp.core.model.NudgeItem
 import com.example.ikapp.core.model.PairingCodeInfo
+import com.example.ikapp.core.model.PendingRejoinRequest
 import com.example.ikapp.core.model.TouchSyncState
 import com.example.ikapp.core.model.UserProfile
 import com.example.ikapp.core.model.VoiceNoteItem
@@ -53,6 +61,19 @@ sealed interface RepoResult<out T> {
     data class Error(val message: String) : RepoResult<Nothing>
 }
 
+sealed interface JoinPairOutcome {
+    data class Joined(val couple: CoupleInfo) : JoinPairOutcome
+    data class PendingApproval(val request: PendingRejoinRequest) : JoinPairOutcome
+}
+
+sealed interface RejoinPollOutcome {
+    data object Pending : RejoinPollOutcome
+    data class Approved(val couple: CoupleInfo) : RejoinPollOutcome
+    data object Rejected : RejoinPollOutcome
+    data object Cancelled : RejoinPollOutcome
+    data object Expired : RejoinPollOutcome
+}
+
 /**
  * Kayıt/şifre gerektirmeyen 2 kişilik repository arayüzü.
  * `apiBaseUrl` tanımlıysa tüm işlemler **Cloudflare Workers + D1** üzerinde çalışır;
@@ -66,7 +87,11 @@ interface IkappRepository {
     suspend fun syncNow(): RepoResult<Unit>
     suspend fun generatePairingCode(displayName: String): RepoResult<PairingCodeInfo>
     suspend fun refreshPairingCode(): RepoResult<PairingCodeInfo>
-    suspend fun joinWithCode(displayName: String, code: String): RepoResult<CoupleInfo>
+    suspend fun joinWithCode(displayName: String, code: String): RepoResult<JoinPairOutcome>
+    suspend fun pollRejoinStatus(): RepoResult<RejoinPollOutcome>
+    suspend fun cancelPendingRejoin(): RepoResult<Unit>
+    suspend fun approveRejoinRequest(requestId: String): RepoResult<Unit>
+    suspend fun rejectRejoinRequest(requestId: String): RepoResult<Unit>
     fun simulatePartnerPair(displayName: String, partnerName: String = "Deniz"): CoupleInfo
     suspend fun unpair()
     fun resetSession()
@@ -76,11 +101,16 @@ interface IkappRepository {
         title: String,
         type: CountdownEventType,
         targetAtMillis: Long,
+        endAtMillis: Long? = null,
         isPrimary: Boolean,
         note: String = ""
     ): RepoResult<Unit>
     suspend fun setPrimaryCountdown(eventId: String): RepoResult<Unit>
     suspend fun deleteCountdownEvent(eventId: String): RepoResult<Unit>
+    suspend fun addCalendarEvent(event: CalendarEventItem): RepoResult<CalendarEventItem>
+    suspend fun updateCalendarEvent(event: CalendarEventItem): RepoResult<CalendarEventItem>
+    suspend fun toggleCalendarEventCompleted(eventId: String): RepoResult<Boolean>
+    suspend fun deleteCalendarEvent(eventId: String): RepoResult<Unit>
     suspend fun submitDailyAnswer(answerText: String): RepoResult<Unit>
     fun simulatePartnerDailyAnswer()
     // Faz 2
@@ -108,6 +138,8 @@ interface IkappRepository {
     fun setLiveSyncEnabled(enabled: Boolean)
     fun updateHomeCustomization(config: HomeCustomization)
     fun resetHomeCustomization()
+    fun updateCalendarCustomization(config: CalendarCustomization)
+    fun resetCalendarCustomization()
     suspend fun syncTouchPresence(isHolding: Boolean, x: Float = 0.5f, y: Float = 0.5f): RepoResult<TouchSyncState>
     suspend fun pollTouchPresence(): RepoResult<TouchSyncState>
     suspend fun createCustomQuestion(questionText: String, category: String): RepoResult<Unit>
@@ -161,7 +193,9 @@ class LocalIkappRepository(
             currentUser = user,
             couple = couple,
             activePairingCode = pairingCode,
+            pendingRejoinRequest = if (couple == null) loadPendingRejoinRequest() else null,
             countdownEvents = events,
+            calendarEvents = if (couple != null) loadCalendarEvents() else emptyList(),
             todayQuestion = todayQuestion,
             questionHistory = history,
             customQuestions = if (couple != null) loadCustomQuestions() else emptyList(),
@@ -176,6 +210,7 @@ class LocalIkappRepository(
             dailyPhotos = if (couple != null) loadPhotos() else emptyList(),
             voiceNotes = if (couple != null) loadVoiceNotes() else emptyList(),
             homeCustomization = HomeCustomizationPolicy.deserialize(prefs.getString(KEY_HOME_CUSTOMIZATION, null)),
+            calendarCustomization = CalendarCustomizationPolicy.deserialize(prefs.getString(KEY_CALENDAR_CUSTOMIZATION, null)),
             securitySettings = sec,
             isLocked = couple != null && sec.isLockEnabled
         )
@@ -325,7 +360,7 @@ class LocalIkappRepository(
         return generatePairingCode(_state.value.currentUser?.displayName.orEmpty())
     }
 
-    override suspend fun joinWithCode(displayName: String, code: String): RepoResult<CoupleInfo> {
+    override suspend fun joinWithCode(displayName: String, code: String): RepoResult<JoinPairOutcome> {
         val cleanName = displayName.trim()
         if (cleanName.length < 2) {
             return RepoResult.Error("Önce en az 2 harfli adını yaz.")
@@ -351,12 +386,38 @@ class LocalIkappRepository(
                     updateState { it.copy(isSyncing = false, syncError = res.message) }
                     res
                 }
-                is RepoResult.Success -> {
-                    val (token, dto) = res.data
-                    applyRemoteState(token, dto)
-                    val couple = _state.value.couple
-                    if (couple != null) RepoResult.Success(couple)
-                    else RepoResult.Error("Eşleşme bilgisi alınamadı.")
+                is RepoResult.Success -> when (val outcome = res.data) {
+                    is D1JoinRoomResult.Joined -> {
+                        clearPendingRejoinRequest()
+                        applyRemoteState(outcome.deviceToken, outcome.state)
+                        val couple = _state.value.couple
+                        if (couple != null) RepoResult.Success(JoinPairOutcome.Joined(couple))
+                        else RepoResult.Error("Eşleşme bilgisi alınamadı.")
+                    }
+                    is D1JoinRoomResult.PendingApproval -> {
+                        val req = PendingRejoinRequest(
+                            requestId = outcome.requestId,
+                            requesterToken = outcome.requesterToken,
+                            pairCode = outcome.pairCode.ifBlank { cleanCode },
+                            expiresAtMillis = outcome.expiresAt
+                        )
+                        savePendingRejoinRequest(req)
+                        prefs.edit().remove(KEY_PAIRING_CODE).apply()
+                        val cleanedUser = _state.value.currentUser?.copy(
+                            displayName = cleanName,
+                            deviceToken = ""
+                        )?.also { saveUser(it) }
+                        updateState {
+                            it.copy(
+                                isSyncing = false,
+                                syncError = null,
+                                currentUser = cleanedUser ?: it.currentUser,
+                                activePairingCode = null,
+                                pendingRejoinRequest = req
+                            )
+                        }
+                        RepoResult.Success(JoinPairOutcome.PendingApproval(req))
+                    }
                 }
             }
         }
@@ -369,7 +430,96 @@ class LocalIkappRepository(
             partnerName = "Deniz",
             partnerCity = CityPresets.findByName("Berlin")
         )
-        return RepoResult.Success(couple)
+        return RepoResult.Success(JoinPairOutcome.Joined(couple))
+    }
+
+    override suspend fun pollRejoinStatus(): RepoResult<RejoinPollOutcome> {
+        val pending = _state.value.pendingRejoinRequest
+            ?: return RepoResult.Success(RejoinPollOutcome.Cancelled)
+        val baseUrl = _state.value.apiBaseUrl
+        if (baseUrl.isBlank()) {
+            clearPendingRejoinRequest()
+            updateState { it.copy(pendingRejoinRequest = null) }
+            return RepoResult.Success(RejoinPollOutcome.Cancelled)
+        }
+
+        return when (val res = d1Client.pollRejoinStatus(baseUrl, pending.requestId, pending.requesterToken, IkappFormatters.formatDateKey())) {
+            is RepoResult.Error -> res
+            is RepoResult.Success -> when (val poll = res.data) {
+                is D1RejoinPollResult.Pending -> {
+                    if (poll.expiresAt > 0L && poll.expiresAt != pending.expiresAtMillis) {
+                        val updated = pending.copy(expiresAtMillis = poll.expiresAt)
+                        savePendingRejoinRequest(updated)
+                        updateState { it.copy(pendingRejoinRequest = updated) }
+                    }
+                    RepoResult.Success(RejoinPollOutcome.Pending)
+                }
+                is D1RejoinPollResult.Approved -> {
+                    clearPendingRejoinRequest()
+                    applyRemoteState(poll.deviceToken, poll.state)
+                    val couple = _state.value.couple
+                    if (couple != null) RepoResult.Success(RejoinPollOutcome.Approved(couple))
+                    else RepoResult.Error("Oturum bilgisi alınamadı.")
+                }
+                D1RejoinPollResult.Rejected -> {
+                    clearPendingRejoinRequest()
+                    updateState { it.copy(pendingRejoinRequest = null, isSyncing = false) }
+                    RepoResult.Success(RejoinPollOutcome.Rejected)
+                }
+                D1RejoinPollResult.Cancelled -> {
+                    clearPendingRejoinRequest()
+                    updateState { it.copy(pendingRejoinRequest = null, isSyncing = false) }
+                    RepoResult.Success(RejoinPollOutcome.Cancelled)
+                }
+                D1RejoinPollResult.Expired -> {
+                    clearPendingRejoinRequest()
+                    updateState { it.copy(pendingRejoinRequest = null, isSyncing = false) }
+                    RepoResult.Success(RejoinPollOutcome.Expired)
+                }
+            }
+        }
+    }
+
+    override suspend fun cancelPendingRejoin(): RepoResult<Unit> {
+        val pending = _state.value.pendingRejoinRequest
+        val baseUrl = _state.value.apiBaseUrl
+        if (pending != null && baseUrl.isNotBlank()) {
+            d1Client.cancelRejoinRequest(baseUrl, pending.requestId, pending.requesterToken)
+        }
+        clearPendingRejoinRequest()
+        updateState { it.copy(pendingRejoinRequest = null, isSyncing = false) }
+        return RepoResult.Success(Unit)
+    }
+
+    override suspend fun approveRejoinRequest(requestId: String): RepoResult<Unit> {
+        val baseUrl = _state.value.apiBaseUrl
+        val token = _state.value.currentUser?.deviceToken.orEmpty()
+        if (baseUrl.isBlank() || token.isBlank()) {
+            return RepoResult.Error("Sunucu bağlantısı bulunamadı.")
+        }
+        return when (val res = d1Client.approveRejoinRequest(baseUrl, token, requestId)) {
+            is RepoResult.Error -> res
+            is RepoResult.Success -> {
+                updateState { it.copy(incomingRejoinRequest = null) }
+                syncNow()
+                RepoResult.Success(Unit)
+            }
+        }
+    }
+
+    override suspend fun rejectRejoinRequest(requestId: String): RepoResult<Unit> {
+        val baseUrl = _state.value.apiBaseUrl
+        val token = _state.value.currentUser?.deviceToken.orEmpty()
+        if (baseUrl.isBlank() || token.isBlank()) {
+            return RepoResult.Error("Sunucu bağlantısı bulunamadı.")
+        }
+        return when (val res = d1Client.rejectRejoinRequest(baseUrl, token, requestId)) {
+            is RepoResult.Error -> res
+            is RepoResult.Success -> {
+                updateState { it.copy(incomingRejoinRequest = null) }
+                RepoResult.Success(Unit)
+            }
+        }
     }
 
     override fun simulatePartnerPair(displayName: String, partnerName: String): CoupleInfo {
@@ -390,15 +540,19 @@ class LocalIkappRepository(
         if (baseUrl.isNotBlank() && token.isNotBlank()) {
             d1Client.unpair(baseUrl, token)
         }
+        val cleanedUser = _state.value.currentUser?.copy(deviceToken = "")?.also { saveUser(it) }
         prefs.edit()
             .remove(KEY_COUPLE)
             .remove(KEY_PAIRING_CODE)
+            .remove(KEY_PENDING_REJOIN_REQUEST)
             .remove(KEY_EVENTS)
+            .remove(KEY_CALENDAR_EVENTS)
             .remove(KEY_HISTORY)
             .remove(KEY_TODAY_MY_ANSWER)
             .remove(KEY_TODAY_PARTNER_ANSWER)
             .remove(KEY_TODAY_DATE_KEY)
             .remove(KEY_DOODLE)
+            .remove(KEY_DOODLES)
             .remove(KEY_LAST_DOODLE_CREATED_AT)
             .remove(KEY_LATEST_NUDGE)
             .remove(KEY_LAST_NOTIFIED_NUDGE_ID)
@@ -413,13 +567,18 @@ class LocalIkappRepository(
         WidgetSyncHelper.clearNotificationMarkers(context)
         updateState {
             it.copy(
+                currentUser = cleanedUser ?: it.currentUser,
                 couple = null,
                 activePairingCode = null,
+                pendingRejoinRequest = null,
+                incomingRejoinRequest = null,
                 countdownEvents = emptyList(),
+                calendarEvents = emptyList(),
                 todayQuestion = null,
                 questionHistory = emptyList(),
                 customQuestions = emptyList(),
                 latestDoodle = null,
+                doodles = emptyList(),
                 latestNudge = null,
                 todayNudgeCount = 0,
                 dailyPhotos = emptyList(),
@@ -440,12 +599,15 @@ class LocalIkappRepository(
             .remove(KEY_USER)
             .remove(KEY_COUPLE)
             .remove(KEY_PAIRING_CODE)
+            .remove(KEY_PENDING_REJOIN_REQUEST)
             .remove(KEY_EVENTS)
+            .remove(KEY_CALENDAR_EVENTS)
             .remove(KEY_HISTORY)
             .remove(KEY_TODAY_MY_ANSWER)
             .remove(KEY_TODAY_PARTNER_ANSWER)
             .remove(KEY_TODAY_DATE_KEY)
             .remove(KEY_DOODLE)
+            .remove(KEY_DOODLES)
             .remove(KEY_LAST_DOODLE_CREATED_AT)
             .remove(KEY_LATEST_NUDGE)
             .remove(KEY_LAST_NOTIFIED_NUDGE_ID)
@@ -463,11 +625,15 @@ class LocalIkappRepository(
                 currentUser = null,
                 couple = null,
                 activePairingCode = null,
+                pendingRejoinRequest = null,
+                incomingRejoinRequest = null,
                 countdownEvents = emptyList(),
+                calendarEvents = emptyList(),
                 todayQuestion = null,
                 questionHistory = emptyList(),
                 customQuestions = emptyList(),
                 latestDoodle = null,
+                doodles = emptyList(),
                 latestNudge = null,
                 todayNudgeCount = 0,
                 dailyPhotos = emptyList(),
@@ -517,16 +683,18 @@ class LocalIkappRepository(
         title: String,
         type: CountdownEventType,
         targetAtMillis: Long,
+        endAtMillis: Long?,
         isPrimary: Boolean,
         note: String
     ): RepoResult<Unit> {
         val cleanTitle = title.trim()
         if (cleanTitle.isEmpty()) return RepoResult.Error("Başlık boş olamaz.")
+        val cleanEnd = endAtMillis?.takeIf { it > targetAtMillis }
 
         val baseUrl = _state.value.apiBaseUrl
         val token = _state.value.currentUser?.deviceToken.orEmpty()
         if (baseUrl.isNotBlank() && token.isNotBlank()) {
-            return when (val res = d1Client.addCountdown(baseUrl, token, cleanTitle, type, targetAtMillis, isPrimary, note.trim())) {
+            return when (val res = d1Client.addCountdown(baseUrl, token, cleanTitle, type, targetAtMillis, cleanEnd, isPrimary, note.trim())) {
                 is RepoResult.Error -> {
                     updateState { it.copy(syncError = res.message) }
                     res
@@ -545,6 +713,7 @@ class LocalIkappRepository(
             title = cleanTitle,
             type = type,
             targetAtMillis = targetAtMillis,
+            endAtMillis = cleanEnd,
             isPrimary = isPrimary || currentList.none { it.isPrimary },
             note = note.trim()
         )
@@ -699,6 +868,118 @@ class LocalIkappRepository(
         }
         saveEvents(normalized)
         updateState { it.copy(countdownEvents = normalized) }
+        return RepoResult.Success(Unit)
+    }
+
+    override suspend fun addCalendarEvent(event: CalendarEventItem): RepoResult<CalendarEventItem> {
+        mutationCounter.incrementAndGet()
+        val user = _state.value.currentUser ?: return RepoResult.Error("Kullanıcı bulunamadı.")
+        val baseUrl = _state.value.apiBaseUrl
+        val token = user.deviceToken
+        val now = System.currentTimeMillis()
+        val prepared = event.copy(
+            id = event.id.ifBlank { UUID.randomUUID().toString() },
+            createdByName = user.displayName,
+            isCreatedByMe = true,
+            createdAtMillis = now,
+            updatedAtMillis = now
+        )
+        val saved = if (baseUrl.isNotBlank() && token.isNotBlank()) {
+            when (val res = d1Client.createCalendarEvent(baseUrl, token, prepared)) {
+                is RepoResult.Error -> {
+                    updateState { it.copy(syncError = res.message) }
+                    return res
+                }
+                is RepoResult.Success -> res.data
+            }
+        } else {
+            prepared
+        }
+        val updated = (_state.value.calendarEvents.filterNot { it.id == saved.id } + saved)
+            .sortedWith(compareBy<CalendarEventItem> { it.startDateKey }.thenBy { it.startTimeMinutes ?: -1 })
+        saveCalendarEvents(updated)
+        updateState { it.copy(calendarEvents = updated, syncError = null) }
+        return RepoResult.Success(saved)
+    }
+
+    override suspend fun updateCalendarEvent(event: CalendarEventItem): RepoResult<CalendarEventItem> {
+        mutationCounter.incrementAndGet()
+        val user = _state.value.currentUser ?: return RepoResult.Error("Kullanıcı bulunamadı.")
+        val baseUrl = _state.value.apiBaseUrl
+        val token = user.deviceToken
+        val prepared = event.copy(updatedAtMillis = System.currentTimeMillis())
+        val saved = if (baseUrl.isNotBlank() && token.isNotBlank()) {
+            when (val res = d1Client.updateCalendarEvent(baseUrl, token, prepared)) {
+                is RepoResult.Error -> {
+                    updateState { it.copy(syncError = res.message) }
+                    return res
+                }
+                is RepoResult.Success -> res.data
+            }
+        } else {
+            prepared
+        }
+        val updated = _state.value.calendarEvents
+            .map { if (it.id == saved.id) saved else it }
+            .sortedWith(compareBy<CalendarEventItem> { it.startDateKey }.thenBy { it.startTimeMinutes ?: -1 })
+        saveCalendarEvents(updated)
+        updateState { it.copy(calendarEvents = updated, syncError = null) }
+        return RepoResult.Success(saved)
+    }
+
+    override suspend fun toggleCalendarEventCompleted(eventId: String): RepoResult<Boolean> {
+        mutationCounter.incrementAndGet()
+        val previous = _state.value.calendarEvents
+        val target = previous.firstOrNull { it.id == eventId }
+            ?: return RepoResult.Error("Etkinlik bulunamadı.")
+        val optimistic = !target.isCompleted
+        val updated = previous.map {
+            if (it.id == eventId) it.copy(isCompleted = optimistic, updatedAtMillis = System.currentTimeMillis()) else it
+        }
+        saveCalendarEvents(updated)
+        updateState { it.copy(calendarEvents = updated, syncError = null) }
+
+        val baseUrl = _state.value.apiBaseUrl
+        val token = _state.value.currentUser?.deviceToken.orEmpty()
+        if (baseUrl.isNotBlank() && token.isNotBlank()) {
+            return when (val res = d1Client.toggleCalendarEventCompleted(baseUrl, token, eventId)) {
+                is RepoResult.Error -> {
+                    saveCalendarEvents(previous)
+                    updateState { it.copy(calendarEvents = previous, syncError = res.message) }
+                    res
+                }
+                is RepoResult.Success -> {
+                    val synced = _state.value.calendarEvents.map {
+                        if (it.id == eventId) it.copy(isCompleted = res.data) else it
+                    }
+                    saveCalendarEvents(synced)
+                    updateState { it.copy(calendarEvents = synced) }
+                    res
+                }
+            }
+        }
+        return RepoResult.Success(optimistic)
+    }
+
+    override suspend fun deleteCalendarEvent(eventId: String): RepoResult<Unit> {
+        mutationCounter.incrementAndGet()
+        val previous = _state.value.calendarEvents
+        val baseUrl = _state.value.apiBaseUrl
+        val token = _state.value.currentUser?.deviceToken.orEmpty()
+        val updated = previous.filterNot { it.id == eventId }
+        saveCalendarEvents(updated)
+        updateState { it.copy(calendarEvents = updated, syncError = null) }
+
+        if (baseUrl.isNotBlank() && token.isNotBlank()) {
+            return when (val res = d1Client.deleteCalendarEvent(baseUrl, token, eventId)) {
+                is RepoResult.Error -> {
+                    saveCalendarEvents(previous)
+                    updateState { it.copy(calendarEvents = previous, syncError = res.message) }
+                    res
+                }
+                is RepoResult.Success -> RepoResult.Success(Unit)
+            }
+        }
         return RepoResult.Success(Unit)
     }
 
@@ -1002,6 +1283,20 @@ class LocalIkappRepository(
         val defaults = HomeCustomization()
         prefs.edit().remove(KEY_HOME_CUSTOMIZATION).apply()
         updateState { it.copy(homeCustomization = defaults) }
+    }
+
+    override fun updateCalendarCustomization(config: CalendarCustomization) {
+        val sanitized = config.copy(sectionOrder = config.normalizedOrder)
+        prefs.edit()
+            .putString(KEY_CALENDAR_CUSTOMIZATION, CalendarCustomizationPolicy.serialize(sanitized))
+            .apply()
+        updateState { it.copy(calendarCustomization = sanitized) }
+    }
+
+    override fun resetCalendarCustomization() {
+        val defaults = CalendarCustomization()
+        prefs.edit().remove(KEY_CALENDAR_CUSTOMIZATION).apply()
+        updateState { it.copy(calendarCustomization = defaults) }
     }
 
     override suspend fun syncTouchPresence(isHolding: Boolean, x: Float, y: Float): RepoResult<TouchSyncState> {
@@ -1480,8 +1775,23 @@ class LocalIkappRepository(
                 partnerMood = partner.mood,
                 partnerBattery = partner.battery,
                 pairedAtMillis = dto.pairedAt ?: now,
-                anniversaryMillis = dto.anniversaryAt
+                anniversaryMillis = dto.anniversaryAt,
+                partnerConnected = dto.partnerConnected
             ).also { saveCouple(it) }
+        } else {
+            null
+        }
+        val incomingRejoin = if (couple != null) {
+            dto.pendingRejoinRequest?.let {
+                IncomingRejoinRequest(
+                    id = it.id,
+                    pairCode = it.pairCode.ifBlank { couple.roomCode },
+                    displayName = it.displayName,
+                    cityName = it.cityName,
+                    createdAtMillis = it.createdAt,
+                    expiresAtMillis = it.expiresAt
+                )
+            }
         } else {
             null
         }
@@ -1687,7 +1997,8 @@ class LocalIkappRepository(
                     latestPhoto = newestPhoto,
                     latestVoice = newestVoice,
                     latestCustomQuestion = newestCustomQ,
-                    activeTouch = activeTouch
+                    activeTouch = activeTouch,
+                    pendingRejoinRequest = dto.pendingRejoinRequest
                 )
             )
         }
@@ -1698,12 +2009,17 @@ class LocalIkappRepository(
         }
 
         saveEvents(dto.countdowns)
+        saveCalendarEvents(dto.calendarEvents)
         saveHistory(history)
         prefs.edit()
             .putLong(KEY_LAST_SYNCED_AT, now)
             .putInt(KEY_TODAY_NUDGE_COUNT, dto.todayNudgeCount)
             .putString(KEY_TODAY_DATE_KEY, todayState.dateKey)
             .apply()
+
+        if (couple != null) {
+            clearPendingRejoinRequest()
+        }
 
         updateState {
             it.copy(
@@ -1714,7 +2030,10 @@ class LocalIkappRepository(
                 currentUser = user,
                 couple = couple,
                 activePairingCode = pairingCode,
+                pendingRejoinRequest = if (couple != null) null else it.pendingRejoinRequest,
+                incomingRejoinRequest = incomingRejoin,
                 countdownEvents = dto.countdowns,
+                calendarEvents = if (couple != null) dto.calendarEvents else emptyList(),
                 todayQuestion = if (couple != null) todayState else null,
                 questionHistory = history,
                 customQuestions = if (couple != null) customQuestions else emptyList(),
@@ -1779,6 +2098,7 @@ class LocalIkappRepository(
         prefs.edit().remove(KEY_PAIRING_CODE).apply()
 
         val events = ensureInitialEvents()
+        val calendarEvents = ensureInitialCalendarEvents(user.displayName)
         val history = ensureInitialHistory()
         val todayState = loadTodayQuestionState()
 
@@ -1789,6 +2109,7 @@ class LocalIkappRepository(
                 couple = couple,
                 activePairingCode = null,
                 countdownEvents = events,
+                calendarEvents = calendarEvents,
                 todayQuestion = todayState,
                 questionHistory = history
             )
@@ -1993,6 +2314,7 @@ class LocalIkappRepository(
             put("partnerMood", couple.partnerMood.name)
             put("partnerBattery", couple.partnerBattery)
             put("pairedAtMillis", couple.pairedAtMillis)
+            put("partnerConnected", couple.partnerConnected)
             couple.anniversaryMillis?.let { put("anniversaryMillis", it) }
         }
         prefs.edit().putString(KEY_COUPLE, obj.toString()).apply()
@@ -2012,9 +2334,43 @@ class LocalIkappRepository(
                 partnerMood = MoodType.entries.firstOrNull { it.name == moodName } ?: MoodType.MISSING_YOU,
                 partnerBattery = obj.optInt("partnerBattery", 64),
                 pairedAtMillis = obj.getLong("pairedAtMillis"),
-                anniversaryMillis = if (obj.has("anniversaryMillis")) obj.getLong("anniversaryMillis") else null
+                anniversaryMillis = if (obj.has("anniversaryMillis")) obj.getLong("anniversaryMillis") else null,
+                partnerConnected = obj.optBoolean("partnerConnected", true)
             )
         }.getOrNull()
+    }
+
+    private fun savePendingRejoinRequest(req: PendingRejoinRequest) {
+        val obj = JSONObject().apply {
+            put("requestId", req.requestId)
+            put("requesterToken", req.requesterToken)
+            put("pairCode", req.pairCode)
+            put("expiresAtMillis", req.expiresAtMillis)
+        }
+        prefs.edit().putString(KEY_PENDING_REJOIN_REQUEST, obj.toString()).apply()
+    }
+
+    private fun loadPendingRejoinRequest(): PendingRejoinRequest? {
+        val raw = prefs.getString(KEY_PENDING_REJOIN_REQUEST, null) ?: return null
+        return runCatching {
+            val obj = JSONObject(raw)
+            val req = PendingRejoinRequest(
+                requestId = obj.getString("requestId"),
+                requesterToken = obj.getString("requesterToken"),
+                pairCode = obj.getString("pairCode"),
+                expiresAtMillis = obj.getLong("expiresAtMillis")
+            )
+            if (req.expiresAtMillis < System.currentTimeMillis()) {
+                clearPendingRejoinRequest()
+                null
+            } else {
+                req
+            }
+        }.getOrNull()
+    }
+
+    private fun clearPendingRejoinRequest() {
+        prefs.edit().remove(KEY_PENDING_REJOIN_REQUEST).apply()
     }
 
     private fun savePairingCode(info: PairingCodeInfo) {
@@ -2047,6 +2403,9 @@ class LocalIkappRepository(
                 put("title", e.title)
                 put("type", e.type.name)
                 put("targetAtMillis", e.targetAtMillis)
+                if (e.endAtMillis != null && e.endAtMillis > e.targetAtMillis) {
+                    put("endAtMillis", e.endAtMillis)
+                }
                 put("isPrimary", e.isPrimary)
                 put("note", e.note)
             })
@@ -2069,6 +2428,9 @@ class LocalIkappRepository(
                             type = CountdownEventType.entries.firstOrNull { it.name == typeName }
                                 ?: CountdownEventType.CUSTOM,
                             targetAtMillis = obj.getLong("targetAtMillis"),
+                            endAtMillis = if (obj.has("endAtMillis") && !obj.isNull("endAtMillis")) {
+                                obj.optLong("endAtMillis").takeIf { it > 0L }
+                            } else null,
                             isPrimary = obj.optBoolean("isPrimary", false),
                             note = obj.optString("note", "")
                         )
@@ -2430,6 +2792,100 @@ class LocalIkappRepository(
         }.getOrDefault(emptyList())
     }
 
+    private fun saveCalendarEvents(events: List<CalendarEventItem>) {
+        val arr = JSONArray()
+        events.forEach { e -> arr.put(D1JsonParser.calendarEventToJson(e)) }
+        prefs.edit().putString(KEY_CALENDAR_EVENTS, arr.toString()).apply()
+    }
+
+    private fun loadCalendarEvents(): List<CalendarEventItem> {
+        val raw = prefs.getString(KEY_CALENDAR_EVENTS, null) ?: return emptyList()
+        return runCatching {
+            D1JsonParser.parseCalendarEvents(JSONArray(raw))
+                .sortedWith(compareBy<CalendarEventItem> { it.startDateKey }.thenBy { it.startTimeMinutes ?: -1 })
+        }.getOrDefault(emptyList())
+    }
+
+    private fun ensureInitialCalendarEvents(myName: String): List<CalendarEventItem> {
+        val existing = loadCalendarEvents()
+        if (existing.isNotEmpty()) return existing
+        val todayKey = CalendarPolicy.dateKeyFromMillis(System.currentTimeMillis())
+        val now = System.currentTimeMillis()
+        val samples = listOf(
+            CalendarEventItem(
+                id = UUID.randomUUID().toString(),
+                title = "Film Gecesi & Görüntülü Sohbet",
+                description = "Birlikte izleyeceğimiz filmi seçip aynı anda başlatıyoruz.",
+                location = "Görüntülü Arama",
+                startDateKey = CalendarPolicy.addDays(todayKey, 2),
+                endDateKey = CalendarPolicy.addDays(todayKey, 2),
+                startTimeMinutes = 21 * 60,
+                endTimeMinutes = 23 * 60,
+                isAllDay = false,
+                category = CalendarCategory.DATE_PLAN,
+                ownerScope = CalendarOwnerScope.BOTH,
+                availability = CalendarAvailability.FREE,
+                recurrence = CalendarRecurrence.WEEKLY,
+                createdByName = myName,
+                isCreatedByMe = true,
+                createdAtMillis = now,
+                updatedAtMillis = now
+            ),
+            CalendarEventItem(
+                id = UUID.randomUUID().toString(),
+                title = "Vize Sınav Haftası",
+                description = "Mesajlara biraz geç dönebilirim.",
+                location = "Kampüs",
+                startDateKey = CalendarPolicy.addDays(todayKey, 5),
+                endDateKey = CalendarPolicy.addDays(todayKey, 7),
+                isAllDay = true,
+                category = CalendarCategory.EXAM,
+                ownerScope = CalendarOwnerScope.ME,
+                availability = CalendarAvailability.BUSY,
+                recurrence = CalendarRecurrence.NONE,
+                createdByName = myName,
+                isCreatedByMe = true,
+                createdAtMillis = now,
+                updatedAtMillis = now
+            ),
+            CalendarEventItem(
+                id = UUID.randomUUID().toString(),
+                title = "Hafta Sonu İzin & Buluşma",
+                description = "Birlikte kahvaltı ve sahil yürüyüşü planı.",
+                location = "İstanbul",
+                startDateKey = CalendarPolicy.addDays(todayKey, 12),
+                endDateKey = CalendarPolicy.addDays(todayKey, 14),
+                isAllDay = true,
+                category = CalendarCategory.MEETING,
+                ownerScope = CalendarOwnerScope.BOTH,
+                availability = CalendarAvailability.FREE,
+                recurrence = CalendarRecurrence.NONE,
+                createdByName = myName,
+                isCreatedByMe = true,
+                createdAtMillis = now,
+                updatedAtMillis = now
+            ),
+            CalendarEventItem(
+                id = UUID.randomUUID().toString(),
+                title = "Ay Dönümü Kutlaması",
+                description = "Her ay küçük bir mektup yazalım.",
+                startDateKey = CalendarPolicy.addDays(todayKey, 20),
+                endDateKey = CalendarPolicy.addDays(todayKey, 20),
+                isAllDay = true,
+                category = CalendarCategory.SPECIAL,
+                ownerScope = CalendarOwnerScope.BOTH,
+                availability = CalendarAvailability.FREE,
+                recurrence = CalendarRecurrence.MONTHLY,
+                createdByName = myName,
+                isCreatedByMe = true,
+                createdAtMillis = now,
+                updatedAtMillis = now
+            )
+        )
+        saveCalendarEvents(samples)
+        return samples
+    }
+
     companion object {
         private const val PREFS_NAME = "ikapp_state"
         private const val KEY_ONBOARDING = "onboarding_done"
@@ -2438,7 +2894,9 @@ class LocalIkappRepository(
         private const val KEY_USER = "user_json"
         private const val KEY_COUPLE = "couple_json"
         private const val KEY_PAIRING_CODE = "pairing_code_json"
+        private const val KEY_PENDING_REJOIN_REQUEST = "pending_rejoin_request_json"
         private const val KEY_EVENTS = "events_json"
+        private const val KEY_CALENDAR_EVENTS = "calendar_events_json"
         private const val KEY_HISTORY = "history_json"
         private const val KEY_TODAY_DATE_KEY = "today_date_key"
         private const val KEY_TODAY_MY_ANSWER = "today_my_answer"
@@ -2456,6 +2914,7 @@ class LocalIkappRepository(
         private const val KEY_VOICE_NOTES = "p2_voice_notes_json"
         private const val KEY_CUSTOM_QUESTIONS = "p2_custom_questions_json"
         private const val KEY_HOME_CUSTOMIZATION = "home_customization_v1"
+        private const val KEY_CALENDAR_CUSTOMIZATION = "calendar_customization_v1"
         private const val PAIRING_TTL_MILLIS = 15L * 60L * 1000L
     }
 }

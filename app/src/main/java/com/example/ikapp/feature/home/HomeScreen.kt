@@ -1,7 +1,12 @@
 package com.example.ikapp.feature.home
 
 import android.Manifest
+import android.content.pm.PackageManager
 import android.os.Build
+import android.widget.Toast
+import androidx.core.content.ContextCompat
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -304,6 +309,54 @@ fun HomeScreen(
                     onClick = onOpenSettings,
                     accentColor = themeAccent
                 )
+            }
+        }
+
+        // Eş oturumdan ayrıldıysa oda kodunu görünür tut ve kopyalama kolaylığı sağla
+        if (!couple.partnerConnected) {
+            Surface(
+                onClick = {
+                    val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                    cm.setPrimaryClip(android.content.ClipData.newPlainText("ikapp_code", couple.roomCode))
+                    Toast.makeText(
+                        context,
+                        "Oda kodu kopyalandı: ${couple.roomCode}",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                },
+                shape = RoundedCornerShape(20.dp),
+                color = Color.White.copy(alpha = 0.88f),
+                border = androidx.compose.foundation.BorderStroke(1.dp, ErrorRose.copy(alpha = 0.3f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = IkappIcons.Key,
+                        contentDescription = null,
+                        tint = ErrorRose,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "${couple.partnerName} şu an oturumdan ayrıldı",
+                            style = MaterialTheme.typography.labelLarge.copy(color = InkPrimary)
+                        )
+                        Text(
+                            text = "Kod: ${couple.roomCode} • Kopyalamak için dokun, eşin onayınla tekrar katılabilir",
+                            style = MaterialTheme.typography.labelSmall.copy(color = InkSecondary)
+                        )
+                    }
+                    Icon(
+                        imageVector = IkappIcons.Copy,
+                        contentDescription = "Kodu kopyala",
+                        tint = themeAccent,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
             }
         }
 
@@ -1480,6 +1533,26 @@ private fun HomePhotoFrame(
     val bmp = remember(photo.id, photo.createdAtMillis) {
         MediaHelper.decodeBase64ToBitmap(photo.imageBase64)
     }
+    val context = LocalContext.current
+    val saveScope = rememberCoroutineScope()
+    val savePermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            saveScope.launch {
+                val ok = withContext(Dispatchers.IO) {
+                    MediaHelper.saveBase64ImageToGallery(context, photo.imageBase64, "ikapp_${photo.dateKey}")
+                }
+                Toast.makeText(
+                    context,
+                    if (ok) "Fotoğraf galeriye kaydedildi ✓" else "Fotoğraf kaydedilemedi.",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        } else {
+            Toast.makeText(context, "Kaydetmek için depolama izni gerekiyor.", Toast.LENGTH_SHORT).show()
+        }
+    }
     Box(
         modifier = modifier
             .aspectRatio(aspectRatio)
@@ -1528,6 +1601,45 @@ private fun HomePhotoFrame(
                     contentDescription = if (photo.isFavorite) "Favoriden çıkar" else "Favorile",
                     tint = accentColor,
                     modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+        Surface(
+            onClick = {
+                val needsLegacyPerm = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
+                    ContextCompat.checkSelfPermission(
+                        context,
+                        Manifest.permission.WRITE_EXTERNAL_STORAGE
+                    ) != PackageManager.PERMISSION_GRANTED
+                if (needsLegacyPerm) {
+                    savePermLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                } else {
+                    saveScope.launch {
+                        val ok = withContext(Dispatchers.IO) {
+                            MediaHelper.saveBase64ImageToGallery(context, photo.imageBase64, "ikapp_${photo.dateKey}")
+                        }
+                        Toast.makeText(
+                            context,
+                            if (ok) "Fotoğraf galeriye kaydedildi ✓" else "Fotoğraf kaydedilemedi.",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                }
+            },
+            shape = CircleShape,
+            color = Color.White.copy(alpha = 0.92f),
+            shadowElevation = 3.dp,
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(8.dp)
+                .size(34.dp)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = IkappIcons.Download,
+                    contentDescription = "Galeriye kaydet",
+                    tint = InkPrimary,
+                    modifier = Modifier.size(17.dp)
                 )
             }
         }

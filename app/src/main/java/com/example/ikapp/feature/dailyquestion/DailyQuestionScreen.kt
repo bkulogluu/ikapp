@@ -48,7 +48,6 @@ import com.example.ikapp.core.designsystem.GlassCard
 import com.example.ikapp.core.designsystem.IkappIcons
 import com.example.ikapp.core.designsystem.LocalFoldableMetrics
 import com.example.ikapp.core.designsystem.PillTextField
-import com.example.ikapp.core.designsystem.SettingsCircleButton
 import com.example.ikapp.core.model.CustomQuestionItem
 import com.example.ikapp.core.model.DailyQuestionHistoryItem
 import com.example.ikapp.core.model.DailyQuestionState
@@ -78,7 +77,6 @@ fun DailyQuestionScreen(
     onAnswerCustomQuestion: suspend (String, String) -> RepoResult<Unit>,
     onDeleteCustomQuestion: suspend (String) -> RepoResult<Unit>,
     onSimulatePartnerCustomAnswer: (String) -> Unit,
-    onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val foldable = LocalFoldableMetrics.current
@@ -117,19 +115,13 @@ fun DailyQuestionScreen(
                         style = MaterialTheme.typography.bodyMedium
                     )
                 }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    CoralPillButton(
-                        text = "Soru Sor",
-                        leadingIcon = IkappIcons.Plus,
-                        height = 42.dp,
-                        contentPadding = PaddingValues(horizontal = if (foldable.isCompactWidth) 10.dp else 14.dp),
-                        onClick = { showAddQuestionDialog = true }
-                    )
-                    SettingsCircleButton(onClick = onOpenSettings)
-                }
+                CoralPillButton(
+                    text = "Soru Sor",
+                    leadingIcon = IkappIcons.Plus,
+                    height = 42.dp,
+                    contentPadding = PaddingValues(horizontal = if (foldable.isCompactWidth) 10.dp else 14.dp),
+                    onClick = { showAddQuestionDialog = true }
+                )
             }
         }
 

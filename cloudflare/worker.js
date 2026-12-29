@@ -6,6 +6,8 @@
 //  - IP başına kod deneme hız sınırı (brute-force koruması).
 
 const PAIR_CODE_TTL_MS = 15 * 60 * 1000;
+const REJOIN_REQUEST_TTL_MS = 5 * 60 * 1000;
+const REJOIN_PICKUP_GRACE_MS = 60 * 1000;
 const RATE_LIMIT_WINDOW_MS = 10 * 60 * 1000;
 const RATE_LIMIT_MAX_ATTEMPTS = 20;
 const MAX_MEDIA_BASE64_LEN = 350_000;
@@ -14,7 +16,13 @@ const TOUCH_HOLD_LEASE_MS = 4_500;
 const TOUCH_NOTIFY_WINDOW_MS = 15_000;
 const TOUCH_MATCH_DISTANCE = 0.22;
 const ALLOWED_EVENT_TYPES = new Set(["MEETING", "ANNIVERSARY", "BIRTHDAY", "CUSTOM"]);
-const ALLOWED_MOODS = new Set(["HAPPY", "MISSING_YOU", "IN_LOVE", "TIRED", "EXCITED", "CALM"]);
+const ALLOWED_MOODS = new Set([
+  "HAPPY", "MISSING_YOU", "IN_LOVE", "EXCITED", "CALM", "TIRED",
+  "HUG_NEEDED", "PLAYFUL", "GRATEFUL", "STUDYING", "SAD", "SLEEPY"
+]);
+const ALLOWED_CALENDAR_CATEGORIES = new Set(["MEETING", "DATE_PLAN", "EXAM", "WORK", "HOLIDAY", "SPECIAL", "REMINDER"]);
+const ALLOWED_CALENDAR_AVAILABILITIES = new Set(["FREE", "BUSY", "TENTATIVE"]);
+const ALLOWED_CALENDAR_RECURRENCES = new Set(["NONE", "WEEKLY", "MONTHLY", "YEARLY"]);
 
 function json(data, status = 200) {
   return new Response(JSON.stringify(data), {
@@ -70,7 +78,21 @@ function mapMember(row) {
     timezone: row.timezone,
     mood: row.mood,
     battery: row.battery,
-    updatedAt: row.updated_at
+    updatedAt: row.updated_at,
+    isActive: row.revoked_at === null || row.revoked_at === undefined
+  };
+}
+
+function mapPendingRejoinRequest(row) {
+  if (!row) return null;
+  return {
+    id: row.id,
+    pairCode: row.pair_code,
+    displayName: row.display_name,
+    cityName: row.city_name,
+    mood: row.mood,
+    createdAt: row.created_at,
+    expiresAt: row.expires_at
   };
 }
 
@@ -80,8 +102,87 @@ function mapCountdown(row) {
     title: row.title,
     type: row.event_type,
     targetAt: row.target_at,
+    endAt: row.end_at === null || row.end_at === undefined ? null : Number(row.end_at),
     isPrimary: row.is_primary === 1,
     note: row.note || ""
+  };
+}
+
+function scopeToOwnerRole(scope, myRole) {
+  const s = String(scope || "BOTH").toUpperCase();
+  if (s === "ME") return myRole === "b" ? "b" : "a";
+  if (s === "PARTNER") return myRole === "b" ? "a" : "b";
+  return "BOTH";
+}
+
+function sanitizeTimeMin(val) {
+  if (val === null || val === undefined || val === "") return null;
+  const num = Number(val);
+  if (!Number.isFinite(num)) return null;
+  return Math.max(0, Math.min(1439, Math.round(num)));
+}
+
+function mapCalendarEvent(row, me) {
+  let ownerScope = "BOTH";
+  if (row.owner_role === "a" || row.owner_role === "b") {
+    ownerScope = row.owner_role === me.role ? "ME" : "PARTNER";
+  }
+  return {
+    id: row.id,
+    title: row.title,
+    description: row.description || "",
+    location: row.location || "",
+    startDateKey: row.start_date,
+    endDateKey: row.end_date,
+    startTimeMinutes: row.start_time_min === null || row.start_time_min === undefined ? null : Number(row.start_time_min),
+    endTimeMinutes: row.end_time_min === null || row.end_time_min === undefined ? null : Number(row.end_time_min),
+    isAllDay: row.is_all_day === 1,
+    category: row.category || "DATE_PLAN",
+    ownerScope,
+    availability: row.availability || "FREE",
+    recurrence: row.recurrence || "NONE",
+    isCompleted: row.is_completed === 1,
+    createdByName: row.created_by_name || "",
+    isCreatedByMe: row.device_token === me.device_token,
+    createdAtMillis: row.created_at,
+    updatedAtMillis: row.updated_at
+  };
+}
+
+function parseCalendarPayload(body, me) {
+  const title = String(body.title || "").trim().slice(0, 80);
+  if (!title) return { error: "Etkinlik başlığı boş olamaz." };
+  const description = String(body.description || "").trim().slice(0, 500);
+  const location = String(body.location || "").trim().slice(0, 120);
+  const startDate = cleanDateKey(body.startDateKey || body.startDate);
+  let endDate = cleanDateKey(body.endDateKey || body.endDate || startDate);
+  if (endDate < startDate) endDate = startDate;
+  const isAllDay = body.isAllDay === false ? 0 : 1;
+  let startTimeMin = isAllDay ? null : sanitizeTimeMin(body.startTimeMinutes);
+  let endTimeMin = isAllDay ? null : sanitizeTimeMin(body.endTimeMinutes);
+  if (!isAllDay && startTimeMin !== null && endTimeMin !== null && endDate === startDate && endTimeMin <= startTimeMin) {
+    endTimeMin = Math.min(1439, startTimeMin + 60);
+  }
+  const rawCat = String(body.category || "DATE_PLAN").toUpperCase();
+  const category = ALLOWED_CALENDAR_CATEGORIES.has(rawCat) ? rawCat : "DATE_PLAN";
+  const ownerRole = scopeToOwnerRole(body.ownerScope, me.role);
+  const rawAvail = String(body.availability || "FREE").toUpperCase();
+  const availability = ALLOWED_CALENDAR_AVAILABILITIES.has(rawAvail) ? rawAvail : "FREE";
+  const rawRec = String(body.recurrence || "NONE").toUpperCase();
+  const recurrence = ALLOWED_CALENDAR_RECURRENCES.has(rawRec) ? rawRec : "NONE";
+  return {
+    title,
+    description,
+    location,
+    startDate,
+    endDate,
+    startTimeMin,
+    endTimeMin,
+    isAllDay,
+    category,
+    ownerRole,
+    availability,
+    recurrence
   };
 }
 
@@ -99,7 +200,7 @@ async function generateUniquePairCode(env) {
 async function getMember(env, request) {
   const token = getBearer(request);
   if (!token) return null;
-  return await env.DB.prepare("SELECT * FROM members WHERE device_token = ?")
+  return await env.DB.prepare("SELECT * FROM members WHERE device_token = ? AND revoked_at IS NULL")
     .bind(token)
     .first();
 }
@@ -240,11 +341,19 @@ async function buildCoupleState(env, me, dateKey) {
     .first();
 
   const partner = await env.DB.prepare(
-    "SELECT role, display_name, city_name, lat, lng, timezone, mood, battery, updated_at FROM members WHERE couple_id = ? AND device_token <> ? LIMIT 1"
+    "SELECT role, display_name, city_name, lat, lng, timezone, mood, battery, updated_at, revoked_at FROM members WHERE couple_id = ? AND device_token <> ? LIMIT 1"
   ).bind(me.couple_id, me.device_token).first();
 
+  const pendingRejoinRow = await env.DB.prepare(
+    "SELECT id, pair_code, display_name, city_name, mood, created_at, expires_at FROM rejoin_requests WHERE couple_id = ? AND status = 'PENDING' AND expires_at > ? ORDER BY created_at DESC LIMIT 1"
+  ).bind(me.couple_id, now).first();
+
   const countdownsRes = await env.DB.prepare(
-    "SELECT id, title, event_type, target_at, is_primary, note FROM countdowns WHERE couple_id = ? ORDER BY target_at ASC"
+    "SELECT id, title, event_type, target_at, end_at, is_primary, note FROM countdowns WHERE couple_id = ? ORDER BY target_at ASC"
+  ).bind(me.couple_id).all();
+
+  const calendarRes = await env.DB.prepare(
+    "SELECT id, device_token, created_by_name, title, description, location, start_date, end_date, start_time_min, end_time_min, is_all_day, category, owner_role, availability, recurrence, is_completed, created_at, updated_at FROM calendar_events WHERE couple_id = ? ORDER BY start_date ASC, COALESCE(start_time_min, -1) ASC, created_at DESC LIMIT 300"
   ).bind(me.couple_id).all();
 
   const todayQuestion = await buildDailyQuestionState(env, me.couple_id, me.device_token, dateKey);
@@ -309,11 +418,14 @@ async function buildCoupleState(env, me, dateKey) {
       expiresAt: couple.expires_at,
       pairedAt: couple.paired_at,
       anniversaryAt: couple.anniversary_at,
-      isPaired: Boolean(partner)
+      isPaired: Boolean(couple.paired_at || partner),
+      partnerConnected: Boolean(partner && (partner.revoked_at === null || partner.revoked_at === undefined))
     },
     me: mapMember(me),
     partner: mapMember(partner),
+    pendingRejoinRequest: pendingRejoinRow ? mapPendingRejoinRequest(pendingRejoinRow) : null,
     countdowns: (countdownsRes.results || []).map(mapCountdown),
+    calendarEvents: (calendarRes.results || []).map((r) => mapCalendarEvent(r, me)),
     todayQuestion,
     questionHistory,
     latestDoodleMeta: doodleRow
@@ -418,11 +530,57 @@ export default {
           .bind(code)
           .first();
         if (!couple) return json({ error: "Bu kod bulunamadı." }, 404);
-        if (couple.paired_at) return json({ error: "Bu kod zaten kullanılmış." }, 409);
+
+        // Mevcut eşleşmiş oda varsa (ilk 15 dk expires_at geçmiş olsa bile!) eş onayı ile yeniden katılma isteği oluştur.
+        if (couple.paired_at) {
+          const activeRow = await env.DB.prepare(
+            "SELECT COUNT(*) AS cnt FROM members WHERE couple_id = ? AND revoked_at IS NULL"
+          ).bind(couple.id).first();
+          if ((activeRow?.cnt || 0) === 0) {
+            await env.DB.prepare("DELETE FROM couples WHERE id = ?").bind(couple.id).run();
+            return json({ error: "Bu oturumda aktif kimse kalmadığı için kod artık geçersiz." }, 404);
+          }
+
+          const requestId = crypto.randomUUID();
+          const requesterToken = makeToken();
+          const expiresAt = now + REJOIN_REQUEST_TTL_MS;
+
+          await env.DB.batch([
+            env.DB.prepare(
+              "UPDATE rejoin_requests SET status = 'CANCELLED', resolved_at = ? WHERE couple_id = ? AND status = 'PENDING'"
+            ).bind(now, couple.id),
+            env.DB.prepare(
+              "INSERT INTO rejoin_requests (id, couple_id, pair_code, requester_token, display_name, city_name, lat, lng, timezone, mood, battery, status, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', ?, ?)"
+            ).bind(
+              requestId,
+              couple.id,
+              couple.pair_code,
+              requesterToken,
+              name,
+              String(body.cityName || "İstanbul").slice(0, 50),
+              sanitizeNumber(body.lat, 41.0082, -90, 90),
+              sanitizeNumber(body.lng, 28.9784, -180, 180),
+              String(body.timezone || "Europe/Istanbul").slice(0, 50),
+              sanitizeMood(body.mood),
+              Math.round(sanitizeNumber(body.battery, 100, 0, 100)),
+              now,
+              expiresAt
+            )
+          ]);
+
+          return json({
+            status: "PENDING_APPROVAL",
+            requestId,
+            requesterToken,
+            pairCode: couple.pair_code,
+            expiresAt
+          }, 202);
+        }
+
         if (couple.expires_at < now) return json({ error: "Bu kodun süresi dolmuş." }, 410);
 
         const existingMembers = await env.DB.prepare(
-          "SELECT role FROM members WHERE couple_id = ?"
+          "SELECT role FROM members WHERE couple_id = ? AND revoked_at IS NULL"
         ).bind(couple.id).all();
         const roles = new Set((existingMembers.results || []).map((r) => r.role));
         if (roles.size >= 2) return json({ error: "Bu oda zaten 2 kişiyle dolu." }, 409);
@@ -457,7 +615,73 @@ export default {
         const dateKey = cleanDateKey(body.dateKey);
         const me = await env.DB.prepare("SELECT * FROM members WHERE device_token = ?").bind(token).first();
         const state = await buildCoupleState(env, me, dateKey);
-        return json({ deviceToken: token, ...state });
+        return json({ status: "JOINED", deviceToken: token, ...state });
+      }
+
+      // 2b) Yeniden katılma isteği durumunu sorgula (requesterToken ile doğrulanır, brute-force hız sınırı uygulanmaz)
+      if (path === "/pair/rejoin/status" && request.method === "POST") {
+        const body = await request.json().catch(() => ({}));
+        const requestId = String(body.requestId || "").trim();
+        const requesterToken = String(body.requesterToken || "").trim();
+        if (!requestId || !requesterToken) {
+          return json({ error: "Geçersiz yeniden katılma isteği." }, 400);
+        }
+
+        const row = await env.DB.prepare(
+          "SELECT * FROM rejoin_requests WHERE id = ? AND requester_token = ?"
+        ).bind(requestId, requesterToken).first();
+        if (!row) return json({ error: "Yeniden katılma isteği bulunamadı." }, 404);
+
+        if (row.status === "PENDING") {
+          if (now > row.expires_at) {
+            await env.DB.prepare(
+              "UPDATE rejoin_requests SET status = 'CANCELLED', resolved_at = ? WHERE id = ?"
+            ).bind(now, row.id).run();
+            return json({ status: "EXPIRED" });
+          }
+          return json({
+            status: "PENDING",
+            requestId: row.id,
+            pairCode: row.pair_code,
+            expiresAt: row.expires_at
+          });
+        }
+
+        if (row.status === "REJECTED") return json({ status: "REJECTED" });
+        if (row.status === "CANCELLED") return json({ status: "CANCELLED" });
+
+        if (row.status === "APPROVED") {
+          if (!row.assigned_device_token || (row.resolved_at && now - row.resolved_at > REJOIN_PICKUP_GRACE_MS)) {
+            await env.DB.prepare(
+              "UPDATE rejoin_requests SET assigned_device_token = NULL WHERE id = ?"
+            ).bind(row.id).run();
+            return json({ status: "EXPIRED" });
+          }
+
+          const rejoinedMe = await env.DB.prepare(
+            "SELECT * FROM members WHERE device_token = ? AND revoked_at IS NULL"
+          ).bind(row.assigned_device_token).first();
+          if (!rejoinedMe) return json({ status: "EXPIRED" });
+
+          const state = await buildCoupleState(env, rejoinedMe, cleanDateKey(body.dateKey));
+          return json({ status: "APPROVED", deviceToken: rejoinedMe.device_token, ...state });
+        }
+
+        return json({ status: "EXPIRED" });
+      }
+
+      // 2c) Bekleyen yeniden katılma isteğini iptal et
+      if (path === "/pair/rejoin/cancel" && request.method === "POST") {
+        const body = await request.json().catch(() => ({}));
+        const requestId = String(body.requestId || "").trim();
+        const requesterToken = String(body.requesterToken || "").trim();
+        if (!requestId || !requesterToken) {
+          return json({ error: "Geçersiz iptal isteği." }, 400);
+        }
+        await env.DB.prepare(
+          "UPDATE rejoin_requests SET status = 'CANCELLED', resolved_at = ? WHERE id = ? AND requester_token = ? AND status = 'PENDING'"
+        ).bind(now, requestId, requesterToken).run();
+        return json({ ok: true });
       }
 
       // ---- Yetkili (Bearer device_token) uç noktalar ----
@@ -482,9 +706,113 @@ export default {
         return json({ pairCode, expiresAt });
       }
 
-      // 5) Eşleşmeyi ayır / odayı kapat
+      // 5) Oturumdan ayrıl (diğer üye içerideyse odayı ve verileri koru, ikisi de ayrıldıysa sil)
       if (path === "/pair/unpair" && request.method === "POST") {
-        await env.DB.prepare("DELETE FROM couples WHERE id = ?").bind(me.couple_id).run();
+        await env.DB.batch([
+          env.DB.prepare("UPDATE members SET revoked_at = ? WHERE device_token = ?")
+            .bind(now, me.device_token),
+          env.DB.prepare("DELETE FROM touch_presence WHERE couple_id = ? AND device_token = ?")
+            .bind(me.couple_id, me.device_token)
+        ]);
+        const remaining = await env.DB.prepare(
+          "SELECT COUNT(*) AS cnt FROM members WHERE couple_id = ? AND revoked_at IS NULL"
+        ).bind(me.couple_id).first();
+        const remainingCount = remaining?.cnt || 0;
+        if (remainingCount === 0) {
+          await env.DB.prepare("DELETE FROM couples WHERE id = ?").bind(me.couple_id).run();
+        }
+        return json({ ok: true, roomPreserved: remainingCount > 0 });
+      }
+
+      // 5b) Yeniden katılma isteğini onayla (eski token'ın içerik sahipliğini yeni token'a devret!)
+      const rejoinApproveMatch = path.match(/^\/pair\/rejoin\/([^/]+)\/approve$/);
+      if (rejoinApproveMatch && request.method === "POST") {
+        const requestId = rejoinApproveMatch[1];
+        const req = await env.DB.prepare(
+          "SELECT * FROM rejoin_requests WHERE id = ? AND couple_id = ?"
+        ).bind(requestId, me.couple_id).first();
+        if (!req) return json({ error: "Giriş isteği bulunamadı." }, 404);
+        if (req.status !== "PENDING") return json({ error: "Bu giriş isteği artık geçerli değil." }, 409);
+        if (now > req.expires_at) {
+          await env.DB.prepare(
+            "UPDATE rejoin_requests SET status = 'CANCELLED', resolved_at = ? WHERE id = ?"
+          ).bind(now, req.id).run();
+          return json({ error: "Bu giriş isteğinin süresi doldu." }, 410);
+        }
+
+        const targetRole = me.role === "a" ? "b" : "a";
+        const oldMember = await env.DB.prepare(
+          "SELECT device_token FROM members WHERE couple_id = ? AND role = ?"
+        ).bind(me.couple_id, targetRole).first();
+        const newToken = makeToken();
+
+        const statements = [
+          env.DB.prepare("DELETE FROM members WHERE couple_id = ? AND role = ?")
+            .bind(me.couple_id, targetRole),
+          env.DB.prepare(
+            "INSERT INTO members (device_token, couple_id, role, display_name, city_name, lat, lng, timezone, mood, battery, updated_at, revoked_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)"
+          ).bind(
+            newToken,
+            me.couple_id,
+            targetRole,
+            req.display_name,
+            req.city_name,
+            req.lat,
+            req.lng,
+            req.timezone,
+            req.mood,
+            req.battery,
+            now
+          )
+        ];
+
+        if (oldMember?.device_token) {
+          const oldToken = oldMember.device_token;
+          statements.push(
+            env.DB.prepare("UPDATE daily_answers SET device_token = ? WHERE couple_id = ? AND device_token = ?")
+              .bind(newToken, me.couple_id, oldToken),
+            env.DB.prepare("UPDATE doodles SET device_token = ? WHERE couple_id = ? AND device_token = ?")
+              .bind(newToken, me.couple_id, oldToken),
+            env.DB.prepare("UPDATE nudges SET device_token = ? WHERE couple_id = ? AND device_token = ?")
+              .bind(newToken, me.couple_id, oldToken),
+            env.DB.prepare("UPDATE daily_photos SET device_token = ? WHERE couple_id = ? AND device_token = ?")
+              .bind(newToken, me.couple_id, oldToken),
+            env.DB.prepare("UPDATE voice_notes SET device_token = ? WHERE couple_id = ? AND device_token = ?")
+              .bind(newToken, me.couple_id, oldToken),
+            env.DB.prepare("UPDATE custom_questions SET device_token = ? WHERE couple_id = ? AND device_token = ?")
+              .bind(newToken, me.couple_id, oldToken),
+            env.DB.prepare("UPDATE custom_question_answers SET device_token = ? WHERE couple_id = ? AND device_token = ?")
+              .bind(newToken, me.couple_id, oldToken),
+            env.DB.prepare("UPDATE calendar_events SET device_token = ? WHERE couple_id = ? AND device_token = ?")
+              .bind(newToken, me.couple_id, oldToken),
+            env.DB.prepare("UPDATE countdowns SET created_by = ? WHERE couple_id = ? AND created_by = ?")
+              .bind(newToken, me.couple_id, oldToken),
+            env.DB.prepare("UPDATE favorites SET favorited_by = ? WHERE couple_id = ? AND favorited_by = ?")
+              .bind(newToken, me.couple_id, oldToken),
+            env.DB.prepare("UPDATE favorite_doodles SET favorited_by = ? WHERE couple_id = ? AND favorited_by = ?")
+              .bind(newToken, me.couple_id, oldToken),
+            env.DB.prepare("DELETE FROM touch_presence WHERE couple_id = ? AND device_token = ?")
+              .bind(me.couple_id, oldToken)
+          );
+        }
+
+        statements.push(
+          env.DB.prepare(
+            "UPDATE rejoin_requests SET status = 'APPROVED', assigned_device_token = ?, resolved_at = ? WHERE id = ?"
+          ).bind(newToken, now, req.id)
+        );
+
+        await env.DB.batch(statements);
+        return json({ ok: true });
+      }
+
+      // 5c) Yeniden katılma isteğini reddet
+      const rejoinRejectMatch = path.match(/^\/pair\/rejoin\/([^/]+)\/reject$/);
+      if (rejoinRejectMatch && request.method === "POST") {
+        const requestId = rejoinRejectMatch[1];
+        await env.DB.prepare(
+          "UPDATE rejoin_requests SET status = 'REJECTED', resolved_at = ? WHERE id = ? AND couple_id = ? AND status = 'PENDING'"
+        ).bind(now, requestId, me.couple_id).run();
         return json({ ok: true });
       }
 
@@ -518,6 +846,8 @@ export default {
         const type = ALLOWED_EVENT_TYPES.has(rawType) ? rawType : "CUSTOM";
         const targetAt = Number(body.targetAt);
         if (!Number.isFinite(targetAt)) return json({ error: "Geçersiz tarih." }, 400);
+        const rawEndAt = body.endAt === null || body.endAt === undefined ? null : Number(body.endAt);
+        const endAt = rawEndAt !== null && Number.isFinite(rawEndAt) && rawEndAt > targetAt ? Math.round(rawEndAt) : null;
 
         const existingCount = await env.DB.prepare(
           "SELECT COUNT(*) AS cnt FROM countdowns WHERE couple_id = ?"
@@ -533,13 +863,14 @@ export default {
         }
         statements.push(
           env.DB.prepare(
-            "INSERT INTO countdowns (id, couple_id, title, event_type, target_at, is_primary, note, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
+            "INSERT INTO countdowns (id, couple_id, title, event_type, target_at, end_at, is_primary, note, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
           ).bind(
             id,
             me.couple_id,
             title,
             type,
             Math.round(targetAt),
+            endAt,
             isPrimary,
             String(body.note || "").trim().slice(0, 200),
             me.device_token,
@@ -957,7 +1288,7 @@ export default {
 
       // 24) Ultra hafif anlık canlı bildirim nabzı (Arka plan servisi için)
       if (path === "/pulse" && request.method === "GET") {
-        const [nudgeRow, doodleRow, photoRow, voiceRow, customQRow, touchRow] = await env.DB.batch([
+        const [nudgeRow, doodleRow, photoRow, voiceRow, customQRow, touchRow, calendarRow, rejoinRow] = await env.DB.batch([
           env.DB.prepare(
             "SELECT id, device_token, sender_name, message, emoji, created_at FROM nudges WHERE couple_id = ? ORDER BY created_at DESC LIMIT 1"
           ).bind(me.couple_id),
@@ -975,7 +1306,13 @@ export default {
           ).bind(me.couple_id),
           env.DB.prepare(
             "SELECT display_name, is_holding, hold_started_at, updated_at FROM touch_presence WHERE couple_id = ? AND device_token <> ? LIMIT 1"
-          ).bind(me.couple_id, me.device_token)
+          ).bind(me.couple_id, me.device_token),
+          env.DB.prepare(
+            "SELECT id, device_token, created_by_name, title, start_date, category, created_at FROM calendar_events WHERE couple_id = ? ORDER BY created_at DESC LIMIT 1"
+          ).bind(me.couple_id),
+          env.DB.prepare(
+            "SELECT id, pair_code, display_name, city_name, mood, created_at, expires_at FROM rejoin_requests WHERE couple_id = ? AND status = 'PENDING' AND expires_at > ? ORDER BY created_at DESC LIMIT 1"
+          ).bind(me.couple_id, now)
         ]);
         const n = nudgeRow.results?.[0] || null;
         const d = doodleRow.results?.[0] || null;
@@ -983,6 +1320,8 @@ export default {
         const v = voiceRow.results?.[0] || null;
         const q = customQRow.results?.[0] || null;
         const t = touchRow.results?.[0] || null;
+        const c = calendarRow.results?.[0] || null;
+        const r = rejoinRow.results?.[0] || null;
         const touchActive = Boolean(t && t.is_holding === 1 && now - t.updated_at <= TOUCH_NOTIFY_WINDOW_MS);
         return json({
           serverTime: now,
@@ -1003,7 +1342,11 @@ export default {
             : null,
           activeTouch: touchActive
             ? { senderName: t.display_name, holdStartedAt: t.hold_started_at, updatedAt: t.updated_at, isMine: false }
-            : null
+            : null,
+          latestCalendarEvent: c
+            ? { id: c.id, isMine: c.device_token === me.device_token, senderName: c.created_by_name, title: c.title, startDateKey: c.start_date, category: c.category || "DATE_PLAN", createdAt: c.created_at }
+            : null,
+          pendingRejoinRequest: r ? mapPendingRejoinRequest(r) : null
         });
       }
 
@@ -1078,6 +1421,78 @@ export default {
           partnerHoldStartedAt,
           serverTime: now
         });
+      }
+
+      // 26) Ortak Takvim CRUD uç noktaları
+      if (path === "/calendar" && request.method === "POST") {
+        const body = await request.json().catch(() => ({}));
+        const parsed = parseCalendarPayload(body, me);
+        if (parsed.error) return json({ error: parsed.error }, 400);
+
+        const id = crypto.randomUUID();
+        await env.DB.prepare(
+          "INSERT INTO calendar_events (id, couple_id, device_token, created_by_name, title, description, location, start_date, end_date, start_time_min, end_time_min, is_all_day, category, owner_role, availability, recurrence, is_completed, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)"
+        ).bind(
+          id, me.couple_id, me.device_token, me.display_name,
+          parsed.title, parsed.description, parsed.location,
+          parsed.startDate, parsed.endDate, parsed.startTimeMin, parsed.endTimeMin,
+          parsed.isAllDay, parsed.category, parsed.ownerRole, parsed.availability, parsed.recurrence,
+          now, now
+        ).run();
+
+        const created = await env.DB.prepare(
+          "SELECT * FROM calendar_events WHERE id = ? AND couple_id = ?"
+        ).bind(id, me.couple_id).first();
+        return json({ event: mapCalendarEvent(created, me) }, 201);
+      }
+
+      const calToggleMatch = path.match(/^\/calendar\/([^/]+)\/toggle$/);
+      if (calToggleMatch && request.method === "POST") {
+        const eventId = calToggleMatch[1];
+        const row = await env.DB.prepare(
+          "SELECT id, is_completed FROM calendar_events WHERE id = ? AND couple_id = ?"
+        ).bind(eventId, me.couple_id).first();
+        if (!row) return json({ error: "Etkinlik bulunamadı." }, 404);
+        const nextVal = row.is_completed === 1 ? 0 : 1;
+        await env.DB.prepare(
+          "UPDATE calendar_events SET is_completed = ?, updated_at = ? WHERE id = ? AND couple_id = ?"
+        ).bind(nextVal, now, eventId, me.couple_id).run();
+        return json({ id: eventId, isCompleted: nextVal === 1 });
+      }
+
+      const calItemMatch = path.match(/^\/calendar\/([^/]+)$/);
+      if (calItemMatch && request.method === "PUT") {
+        const eventId = calItemMatch[1];
+        const existing = await env.DB.prepare(
+          "SELECT id FROM calendar_events WHERE id = ? AND couple_id = ?"
+        ).bind(eventId, me.couple_id).first();
+        if (!existing) return json({ error: "Etkinlik bulunamadı." }, 404);
+
+        const body = await request.json().catch(() => ({}));
+        const parsed = parseCalendarPayload(body, me);
+        if (parsed.error) return json({ error: parsed.error }, 400);
+
+        await env.DB.prepare(
+          "UPDATE calendar_events SET title = ?, description = ?, location = ?, start_date = ?, end_date = ?, start_time_min = ?, end_time_min = ?, is_all_day = ?, category = ?, owner_role = ?, availability = ?, recurrence = ?, updated_at = ? WHERE id = ? AND couple_id = ?"
+        ).bind(
+          parsed.title, parsed.description, parsed.location,
+          parsed.startDate, parsed.endDate, parsed.startTimeMin, parsed.endTimeMin,
+          parsed.isAllDay, parsed.category, parsed.ownerRole, parsed.availability, parsed.recurrence,
+          now, eventId, me.couple_id
+        ).run();
+
+        const updated = await env.DB.prepare(
+          "SELECT * FROM calendar_events WHERE id = ? AND couple_id = ?"
+        ).bind(eventId, me.couple_id).first();
+        return json({ event: mapCalendarEvent(updated, me) });
+      }
+
+      if (calItemMatch && request.method === "DELETE") {
+        const eventId = calItemMatch[1];
+        await env.DB.prepare(
+          "DELETE FROM calendar_events WHERE id = ? AND couple_id = ?"
+        ).bind(eventId, me.couple_id).run();
+        return json({ ok: true });
       }
 
       return json({ error: "Uç nokta bulunamadı." }, 404);

@@ -1,5 +1,6 @@
 package com.example.ikapp.core.util
 
+import android.content.ContentValues
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -10,8 +11,11 @@ import android.graphics.Path
 import android.media.ExifInterface
 import android.media.MediaPlayer
 import android.media.MediaRecorder
+import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
 import android.util.Base64
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -163,6 +167,66 @@ object MediaHelper {
                 }
             }
             true
+        }.getOrDefault(false)
+    }
+
+    /**
+     * Base64 fotoğrafı cihazın galerisine (Pictures/ikapp) JPEG olarak kaydeder.
+     * Android 10+ (API 29+) için MediaStore kullanır (depolama izni gerekmez).
+     */
+    fun saveBase64ImageToGallery(
+        context: Context,
+        base64: String,
+        filePrefix: String = "ikapp_photo"
+    ): Boolean {
+        val bitmap = decodeBase64ToBitmap(base64) ?: return false
+        val safePrefix = filePrefix.replace(Regex("[^a-zA-Z0-9_-]"), "_").ifBlank { "ikapp_photo" }
+        val fileName = "${safePrefix}_${System.currentTimeMillis()}.jpg"
+        return runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val resolver = context.contentResolver
+                val values = ContentValues().apply {
+                    put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
+                    put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+                    put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/ikapp")
+                    put(MediaStore.Images.Media.IS_PENDING, 1)
+                }
+                val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                    ?: return false
+                try {
+                    val saved = resolver.openOutputStream(uri)?.use { out ->
+                        bitmap.compress(Bitmap.CompressFormat.JPEG, 95, out)
+                    } ?: false
+                    if (!saved) {
+                        resolver.delete(uri, null, null)
+                        return false
+                    }
+                    values.clear()
+                    values.put(MediaStore.Images.Media.IS_PENDING, 0)
+                    resolver.update(uri, values, null, null)
+                    true
+                } catch (e: Exception) {
+                    resolver.delete(uri, null, null)
+                    throw e
+                }
+            } else {
+                @Suppress("DEPRECATION")
+                val dir = File(
+                    Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES),
+                    "ikapp"
+                ).apply { mkdirs() }
+                val file = File(dir, fileName)
+                FileOutputStream(file).use { out ->
+                    if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 95, out)) return false
+                }
+                MediaScannerConnection.scanFile(
+                    context,
+                    arrayOf(file.absolutePath),
+                    arrayOf("image/jpeg"),
+                    null
+                )
+                true
+            }
         }.getOrDefault(false)
     }
 

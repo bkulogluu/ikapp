@@ -1,6 +1,8 @@
 package com.example.ikapp
 
 import com.example.ikapp.core.data.BackendConfig
+import com.example.ikapp.core.data.CalendarCustomizationPolicy
+import com.example.ikapp.core.data.CalendarPolicy
 import com.example.ikapp.core.data.D1JsonParser
 import com.example.ikapp.core.data.DailyAnswerLockPolicy
 import com.example.ikapp.core.data.HomeCustomizationPolicy
@@ -11,6 +13,14 @@ import com.example.ikapp.core.data.TouchSyncPolicy
 import com.example.ikapp.core.data.VoiceNoteLockPolicy
 import com.example.ikapp.core.designsystem.DevicePostureMode
 import com.example.ikapp.core.designsystem.FoldableLayoutPolicy
+import com.example.ikapp.core.model.CalendarAvailability
+import com.example.ikapp.core.model.CalendarCategory
+import com.example.ikapp.core.model.CalendarCustomization
+import com.example.ikapp.core.model.CalendarEventItem
+import com.example.ikapp.core.model.CalendarOwnerScope
+import com.example.ikapp.core.model.CalendarPersonalColor
+import com.example.ikapp.core.model.CalendarRecurrence
+import com.example.ikapp.core.model.CalendarSectionType
 import com.example.ikapp.core.model.DailyPhotoItem
 import com.example.ikapp.core.model.HapticStrength
 import com.example.ikapp.core.model.HomeCustomization
@@ -470,5 +480,187 @@ class IkappUnitTest {
         assertEquals(DevicePostureMode.FLEX_COMPACT, FoldableLayoutPolicy.classify(760, 380))
         assertEquals(DevicePostureMode.TALL_UNFOLDED, FoldableLayoutPolicy.classify(384, 892))
         assertEquals(DevicePostureMode.STANDARD, FoldableLayoutPolicy.classify(412, 820))
+    }
+
+    @Test
+    fun calendarPolicy_monthGridStartsMondayAndHas42Cells() {
+        // 2026-12-01 Salı -> 30 Kasım Pazartesi ilk hücre olmalı
+        val grid = CalendarPolicy.buildMonthGrid(2026, 12, "2026-12-25")
+        assertEquals(42, grid.size)
+        assertEquals("2026-11-30", grid.first().dateKey)
+        assertFalse(grid.first().inCurrentMonth)
+        assertEquals("2026-12-01", grid[1].dateKey)
+        assertTrue(grid[1].inCurrentMonth)
+        assertEquals(1, CalendarPolicy.dayOfWeekMondayFirst(grid.first().dateKey))
+        assertTrue(grid.first { it.dateKey == "2026-12-25" }.isToday)
+        val week = CalendarPolicy.buildWeekDays("2026-12-25", "2026-12-25")
+        assertEquals(7, week.size)
+        assertEquals("2026-12-21", week.first().dateKey)
+        assertEquals("2026-12-27", week.last().dateKey)
+    }
+
+    @Test
+    fun calendarPolicy_matchesMultiDayAndRecurringEvents() {
+        val multiDay = CalendarEventItem(
+            id = "e1", title = "Vize",
+            startDateKey = "2026-12-10", endDateKey = "2026-12-12",
+            category = CalendarCategory.EXAM, ownerScope = CalendarOwnerScope.ME,
+            availability = CalendarAvailability.BUSY, recurrence = CalendarRecurrence.NONE
+        )
+        assertFalse(CalendarPolicy.occursOnDate(multiDay, "2026-12-09"))
+        assertTrue(CalendarPolicy.occursOnDate(multiDay, "2026-12-10"))
+        assertTrue(CalendarPolicy.occursOnDate(multiDay, "2026-12-11"))
+        assertTrue(CalendarPolicy.occursOnDate(multiDay, "2026-12-12"))
+        assertFalse(CalendarPolicy.occursOnDate(multiDay, "2026-12-13"))
+
+        val weekly = multiDay.copy(id = "e2", startDateKey = "2026-12-02", endDateKey = "2026-12-02", recurrence = CalendarRecurrence.WEEKLY)
+        assertTrue(CalendarPolicy.occursOnDate(weekly, "2026-12-09"))
+        assertTrue(CalendarPolicy.occursOnDate(weekly, "2026-12-16"))
+        assertFalse(CalendarPolicy.occursOnDate(weekly, "2026-12-17"))
+
+        // Ay sonu kısıtlaması (31 Ocak -> 28 Şubat 2027)
+        val monthly = multiDay.copy(id = "e3", startDateKey = "2027-01-31", endDateKey = "2027-01-31", recurrence = CalendarRecurrence.MONTHLY)
+        assertTrue(CalendarPolicy.occursOnDate(monthly, "2027-02-28"))
+        assertTrue(CalendarPolicy.occursOnDate(monthly, "2027-03-31"))
+
+        // Artık yıl 29 Şubat -> 2025'te 28 Şubat'a kısıtlanır
+        val yearly = multiDay.copy(id = "e4", startDateKey = "2024-02-29", endDateKey = "2024-02-29", recurrence = CalendarRecurrence.YEARLY)
+        assertTrue(CalendarPolicy.occursOnDate(yearly, "2025-02-28"))
+        assertTrue(CalendarPolicy.occursOnDate(yearly, "2028-02-29"))
+    }
+
+    @Test
+    fun calendarPolicy_findsMutualFreeWindowsAndDetectsTimeConflicts() {
+        val events = listOf(
+            CalendarEventItem(
+                id = "b1", title = "Sınav",
+                startDateKey = "2026-12-25", endDateKey = "2026-12-25",
+                startTimeMinutes = 10 * 60, endTimeMinutes = 12 * 60, isAllDay = false,
+                category = CalendarCategory.EXAM, ownerScope = CalendarOwnerScope.ME,
+                availability = CalendarAvailability.BUSY
+            ),
+            CalendarEventItem(
+                id = "b2", title = "Toplantı",
+                startDateKey = "2026-12-25", endDateKey = "2026-12-25",
+                startTimeMinutes = 11 * 60, endTimeMinutes = 13 * 60, isAllDay = false,
+                category = CalendarCategory.WORK, ownerScope = CalendarOwnerScope.PARTNER,
+                availability = CalendarAvailability.BUSY
+            ),
+            CalendarEventItem(
+                id = "h1", title = "İzin",
+                startDateKey = "2026-12-27", endDateKey = "2026-12-28",
+                category = CalendarCategory.HOLIDAY, ownerScope = CalendarOwnerScope.BOTH,
+                availability = CalendarAvailability.FREE
+            )
+        )
+        val day25Status = CalendarPolicy.evaluateDayStatus(CalendarPolicy.eventsForDate(events, "2026-12-25"))
+        assertTrue(day25Status.myBusy)
+        assertTrue(day25Status.partnerBusy)
+        assertFalse(day25Status.isMutualFree)
+        assertTrue(day25Status.hasTimedConflict)
+
+        val windows = CalendarPolicy.findMutualFreeWindows(events, "2026-12-25", horizonDays = 7)
+        assertEquals(1, windows.size)
+        assertEquals("2026-12-26", windows.first().startDateKey)
+        assertEquals("2026-12-31", windows.first().endDateKey)
+        assertTrue(windows.first().hasHolidayOrFreeMarker)
+        assertEquals(6, windows.first().dayCount)
+    }
+
+    @Test
+    fun calendarCustomizationPolicy_reordersTogglesAndRoundTrips() {
+        val initial = CalendarCustomization()
+        val moved = CalendarCustomizationPolicy.moveSection(initial, CalendarSectionType.UPCOMING, -2)
+        assertEquals(CalendarSectionType.UPCOMING, moved.normalizedOrder[1])
+
+        // En az 1 bölüm açık kalmalı
+        var almostEmpty = moved
+        CalendarSectionType.entries.drop(1).forEach { section ->
+            almostEmpty = CalendarCustomizationPolicy.toggleVisibility(almostEmpty, section)
+        }
+        assertEquals(1, almostEmpty.visibleSections.size)
+        val guardResult = CalendarCustomizationPolicy.toggleVisibility(almostEmpty, almostEmpty.visibleSections.first())
+        assertEquals(1, guardResult.visibleSections.size)
+
+        val customized = moved.copy(
+            hiddenSections = setOf(CalendarSectionType.UPCOMING),
+            myColor = CalendarPersonalColor.ROSE,
+            partnerColor = CalendarPersonalColor.SKY,
+            sharedColor = CalendarPersonalColor.AMBER,
+            showCountdowns = false,
+            compactMode = true
+        )
+        val decoded = CalendarCustomizationPolicy.deserialize(CalendarCustomizationPolicy.serialize(customized))
+        assertEquals(customized.normalizedOrder, decoded.normalizedOrder)
+        assertEquals(customized.hiddenSections, decoded.hiddenSections)
+        assertEquals(CalendarPersonalColor.ROSE, decoded.myColor)
+        assertEquals(CalendarPersonalColor.SKY, decoded.partnerColor)
+        assertEquals(CalendarPersonalColor.AMBER, decoded.sharedColor)
+        assertFalse(decoded.showCountdowns)
+        assertTrue(decoded.compactMode)
+
+        // Eski/eksik kayıtlar güvenli varsayılanlarla tamamlanır
+        val legacy = CalendarCustomizationPolicy.deserialize("order=VIEW_MODE,CALENDAR_GRID\nhidden=\nmyColor=PLUM")
+        assertEquals(CalendarSectionType.entries.size, legacy.normalizedOrder.size)
+        assertEquals(CalendarPersonalColor.PLUM, legacy.myColor)
+        assertEquals(CalendarPersonalColor.LAVENDER, legacy.partnerColor)
+        assertEquals(CalendarPersonalColor.MINT, legacy.sharedColor)
+        assertTrue(legacy.showCountdowns)
+    }
+
+    @Test
+    fun calendarPolicy_formatsEventAndCountdownTimeRangesAndDuration() {
+        assertEquals("2 sa", CalendarPolicy.formatDurationLabel(19 * 60, 21 * 60))
+        assertEquals("1 sa 30 dk", CalendarPolicy.formatDurationLabel(13 * 60, 14 * 60 + 30))
+        assertEquals("45 dk", CalendarPolicy.formatDurationLabel(9 * 60, 9 * 60 + 45))
+        assertEquals("", CalendarPolicy.formatDurationLabel(18 * 60, 17 * 60))
+
+        val timed = CalendarEventItem(
+            id = "t1", title = "Akşam Yemeği",
+            startDateKey = "2026-12-26", endDateKey = "2026-12-26",
+            startTimeMinutes = 19 * 60, endTimeMinutes = 21 * 60 + 30,
+            isAllDay = false
+        )
+        assertEquals("19:00 – 21:30 • 2 sa 30 dk", CalendarPolicy.formatEventTimeRange(timed))
+
+        val tz = java.util.TimeZone.getTimeZone("Europe/Istanbul")
+        val startMs = CalendarPolicy.combineDateAndMinutes("2026-12-26", 14 * 60, tz)
+        val endMs = CalendarPolicy.combineDateAndMinutes("2026-12-26", 18 * 60, tz)
+        assertEquals("14:00 – 18:00 • 4 sa", CalendarPolicy.formatCountdownTimeRange(startMs, endMs, tz))
+        assertEquals("14:00", CalendarPolicy.formatCountdownTimeRange(startMs, null, tz))
+        val midnightMs = CalendarPolicy.combineDateAndMinutes("2026-12-26", 0, tz)
+        assertNull(CalendarPolicy.formatCountdownTimeRange(midnightMs, null, tz))
+    }
+
+    @Test
+    fun moodType_containsAll12ValidMoodsAndLegacyEntries() {
+        val names = com.example.ikapp.core.model.MoodType.entries.map { it.name }.toSet()
+        assertEquals(12, names.size)
+        listOf(
+            "HAPPY", "MISSING_YOU", "IN_LOVE", "TIRED", "EXCITED", "CALM",
+            "HUG_NEEDED", "PLAYFUL", "GRATEFUL", "STUDYING", "SAD", "SLEEPY"
+        ).forEach { expected ->
+            assertTrue("Missing mood: $expected", names.contains(expected))
+        }
+        com.example.ikapp.core.model.MoodType.entries.forEach { mood ->
+            assertTrue("Blank label for ${mood.name}", mood.label.isNotBlank())
+            assertTrue("Blank emoji for ${mood.name}", mood.emoji.isNotBlank())
+        }
+    }
+
+    @Test
+    fun d1JsonParser_resolvesJoinAndRejoinPollStatuses() {
+        assertEquals("PENDING_APPROVAL", D1JsonParser.resolveJoinStatusKind("PENDING_APPROVAL"))
+        assertEquals("PENDING_APPROVAL", D1JsonParser.resolveJoinStatusKind("  pending_approval "))
+        assertEquals("JOINED", D1JsonParser.resolveJoinStatusKind("JOINED"))
+        assertEquals("JOINED", D1JsonParser.resolveJoinStatusKind(""))
+        assertEquals("JOINED", D1JsonParser.resolveJoinStatusKind(null))
+
+        assertEquals("PENDING", D1JsonParser.resolveRejoinPollStatusKind("PENDING"))
+        assertEquals("APPROVED", D1JsonParser.resolveRejoinPollStatusKind("approved"))
+        assertEquals("REJECTED", D1JsonParser.resolveRejoinPollStatusKind("REJECTED"))
+        assertEquals("CANCELLED", D1JsonParser.resolveRejoinPollStatusKind("CANCELLED"))
+        assertEquals("EXPIRED", D1JsonParser.resolveRejoinPollStatusKind("EXPIRED"))
+        assertEquals("EXPIRED", D1JsonParser.resolveRejoinPollStatusKind("UNKNOWN"))
     }
 }

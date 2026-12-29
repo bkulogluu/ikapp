@@ -43,15 +43,37 @@ enum class MoodType(val label: String, val emoji: String) {
     HAPPY("Mutlu", "😊"),
     MISSING_YOU("Seni özledim", "🥺"),
     IN_LOVE("Çok aşık", "🥰"),
+    EXCITED("Heyecanlı", "🤩"),
+    CALM("Huzurlu", "😌"),
     TIRED("Yorgun", "😴"),
-    EXCITED("Heyecanlı", "✨"),
-    CALM("Huzurlu", "🌸")
+    HUG_NEEDED("Sarılasım var", "🫂"),
+    PLAYFUL("Şımarık", "😜"),
+    GRATEFUL("Minnettar", "🤍"),
+    STUDYING("Çalışıyor", "📚"),
+    SAD("Üzgün", "😢"),
+    SLEEPY("Uykulu", "🌙")
 }
 
 data class PairingCodeInfo(
     val code: String,
     val expiresAtMillis: Long,
     val isUsed: Boolean = false
+)
+
+data class PendingRejoinRequest(
+    val requestId: String,
+    val requesterToken: String,
+    val pairCode: String,
+    val expiresAtMillis: Long
+)
+
+data class IncomingRejoinRequest(
+    val id: String,
+    val pairCode: String,
+    val displayName: String,
+    val cityName: String,
+    val createdAtMillis: Long,
+    val expiresAtMillis: Long
 )
 
 data class CoupleInfo(
@@ -63,7 +85,8 @@ data class CoupleInfo(
     val partnerMood: MoodType = MoodType.MISSING_YOU,
     val partnerBattery: Int = 64,
     val pairedAtMillis: Long,
-    val anniversaryMillis: Long? = null
+    val anniversaryMillis: Long? = null,
+    val partnerConnected: Boolean = true
 )
 
 enum class CountdownEventType(val label: String) {
@@ -78,6 +101,7 @@ data class CountdownEvent(
     val title: String,
     val type: CountdownEventType,
     val targetAtMillis: Long,
+    val endAtMillis: Long? = null,
     val isPrimary: Boolean = false,
     val note: String = ""
 )
@@ -265,6 +289,107 @@ data class HomeCustomization(
             .ifEmpty { listOf(HomeSectionType.DISTANCE_HERO) }
 }
 
+enum class CalendarCategory(
+    val label: String,
+    val emoji: String,
+    val colorHex: Long,
+    val softHex: Long
+) {
+    MEETING("Buluşma", "✈️", 0xFFEF7479, 0xFFFFE5E7),
+    DATE_PLAN("Plan", "💕", 0xFFD94F8A, 0xFFFCE3EE),
+    EXAM("Sınav", "📚", 0xFF7B6CF6, 0xFFEDE7FE),
+    WORK("İş / Okul", "💼", 0xFF3E7BFA, 0xFFE3ECFF),
+    HOLIDAY("Tatil / İzin", "🌴", 0xFF2F9A86, 0xFFDDF3EA),
+    SPECIAL("Özel Gün", "🎂", 0xFFD68A2E, 0xFFFFF0D4),
+    REMINDER("Hatırlatma", "🔔", 0xFF6E6478, 0xFFF1ECF4)
+}
+
+enum class CalendarOwnerScope(val label: String) {
+    BOTH("İkimiz"),
+    ME("Ben"),
+    PARTNER("Eşin")
+}
+
+enum class CalendarAvailability(val label: String, val emoji: String) {
+    FREE("Müsait", "🟢"),
+    BUSY("Yoğun", "🔴"),
+    TENTATIVE("Esnek", "🟡")
+}
+
+enum class CalendarRecurrence(val label: String) {
+    NONE("Tek seferlik"),
+    WEEKLY("Her hafta"),
+    MONTHLY("Her ay"),
+    YEARLY("Her yıl")
+}
+
+data class CalendarEventItem(
+    val id: String,
+    val title: String,
+    val description: String = "",
+    val location: String = "",
+    val startDateKey: String,
+    val endDateKey: String,
+    val startTimeMinutes: Int? = null,
+    val endTimeMinutes: Int? = null,
+    val isAllDay: Boolean = true,
+    val category: CalendarCategory = CalendarCategory.DATE_PLAN,
+    val ownerScope: CalendarOwnerScope = CalendarOwnerScope.BOTH,
+    val availability: CalendarAvailability = CalendarAvailability.FREE,
+    val recurrence: CalendarRecurrence = CalendarRecurrence.NONE,
+    val isCompleted: Boolean = false,
+    val createdByName: String = "",
+    val isCreatedByMe: Boolean = true,
+    val createdAtMillis: Long = 0L,
+    val updatedAtMillis: Long = 0L
+)
+
+enum class CalendarPersonalColor(
+    val label: String,
+    val colorHex: Long,
+    val softHex: Long
+) {
+    CORAL("Mercan", 0xFFEF7479, 0xFFFFE5E7),
+    LAVENDER("Lavanta", 0xFF6E7BF2, 0xFFEAEBFF),
+    MINT("Nane", 0xFF2FA48B, 0xFFDDF4EE),
+    SKY("Gökyüzü", 0xFF3B82F6, 0xFFE1EEFF),
+    ROSE("Gül", 0xFFD94F8A, 0xFFFCE3EE),
+    AMBER("Bal", 0xFFD98A2B, 0xFFFFF0D6),
+    PLUM("Mürdüm", 0xFF8B5CF6, 0xFFEDE7FE)
+}
+
+enum class CalendarSectionType(
+    val title: String,
+    val subtitle: String
+) {
+    COLOR_LEGEND("Kişisel Renkler", "Ben, eşim ve ortak renk filtresi"),
+    CALENDAR_GRID("Takvim", "Kompakt takvim (tıklayıp tam ekran büyüt)"),
+    DAY_PLANS("Günün Planları", "Seçili günün sade plan listesi"),
+    UPCOMING("Yaklaşanlar", "Önümüzdeki en yakın planlar")
+}
+
+data class CalendarCustomization(
+    val sectionOrder: List<CalendarSectionType> = CalendarSectionType.entries,
+    val hiddenSections: Set<CalendarSectionType> = emptySet(),
+    val myColor: CalendarPersonalColor = CalendarPersonalColor.CORAL,
+    val partnerColor: CalendarPersonalColor = CalendarPersonalColor.LAVENDER,
+    val sharedColor: CalendarPersonalColor = CalendarPersonalColor.MINT,
+    val showCountdowns: Boolean = true,
+    val compactMode: Boolean = false
+) {
+    val normalizedOrder: List<CalendarSectionType>
+        get() {
+            val distinct = sectionOrder.distinct()
+            val missing = CalendarSectionType.entries.filterNot { distinct.contains(it) }
+            return distinct + missing
+        }
+
+    val visibleSections: List<CalendarSectionType>
+        get() = normalizedOrder
+            .filterNot { hiddenSections.contains(it) }
+            .ifEmpty { listOf(CalendarSectionType.CALENDAR_GRID) }
+}
+
 data class IkappUiState(
     val hasSeenOnboarding: Boolean = false,
     val apiBaseUrl: String = "",
@@ -274,7 +399,11 @@ data class IkappUiState(
     val currentUser: UserProfile? = null,
     val couple: CoupleInfo? = null,
     val activePairingCode: PairingCodeInfo? = null,
+    val pendingRejoinRequest: PendingRejoinRequest? = null,
+    val incomingRejoinRequest: IncomingRejoinRequest? = null,
     val countdownEvents: List<CountdownEvent> = emptyList(),
+    val calendarEvents: List<CalendarEventItem> = emptyList(),
+    val calendarCustomization: CalendarCustomization = CalendarCustomization(),
     val todayQuestion: DailyQuestionState? = null,
     val questionHistory: List<DailyQuestionHistoryItem> = emptyList(),
     val customQuestions: List<CustomQuestionItem> = emptyList(),

@@ -2,10 +2,14 @@ package com.example.ikapp.feature.settings
 
 import android.Manifest
 import android.appwidget.AppWidgetManager
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.ComponentName
+import android.content.Context
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -22,6 +26,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -61,7 +66,6 @@ import com.example.ikapp.core.designsystem.GlassCard
 import com.example.ikapp.core.designsystem.IkappIcons
 import com.example.ikapp.core.designsystem.LocalFoldableMetrics
 import com.example.ikapp.core.designsystem.SecondaryPillButton
-import com.example.ikapp.core.designsystem.SettingsCircleButton
 import com.example.ikapp.feature.pairing.BackendUrlDialog
 import com.example.ikapp.ui.theme.AccentMint
 import com.example.ikapp.core.model.CityPreset
@@ -111,6 +115,7 @@ fun SettingsScreen(
     onToggleScreenshotBlock: (Boolean) -> Unit,
     onUnpair: () -> Unit,
     onSignOut: () -> Unit,
+    onNavigateBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -162,27 +167,39 @@ fun SettingsScreen(
             start = foldable.horizontalPadding,
             end = foldable.horizontalPadding,
             top = if (foldable.isCoverScreen) 8.dp else 12.dp,
-            bottom = foldable.bottomNavClearance
+            bottom = 28.dp
         ),
         verticalArrangement = Arrangement.spacedBy(if (foldable.isCoverScreen) 10.dp else 14.dp)
     ) {
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                Surface(
+                    onClick = onNavigateBack,
+                    shape = CircleShape,
+                    color = Color.White.copy(alpha = 0.9f),
+                    shadowElevation = 4.dp,
+                    modifier = Modifier.size(40.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = IkappIcons.ArrowBack,
+                            contentDescription = "Geri",
+                            tint = InkPrimary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+                Column(modifier = Modifier.weight(1f)) {
                     Text(text = "Ayarlar & Gizlilik", style = MaterialTheme.typography.headlineLarge)
                     Text(
                         text = "Profil, konum, widget ve güvenlik tercihlerin",
                         style = MaterialTheme.typography.bodyMedium
                     )
                 }
-                SettingsCircleButton(
-                    onClick = {},
-                    isSelected = true
-                )
             }
         }
 
@@ -207,44 +224,129 @@ fun SettingsScreen(
                     }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(text = user.displayName, style = MaterialTheme.typography.titleLarge)
-                        Text(
-                            text = "Bağlantı kodu: ${couple.roomCode}",
-                            style = MaterialTheme.typography.bodyMedium
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = "Bağlantı kodu: ${couple.roomCode}",
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                            Surface(
+                                onClick = {
+                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                    cm.setPrimaryClip(ClipData.newPlainText("ikapp_code", couple.roomCode))
+                                    android.widget.Toast.makeText(
+                                        context,
+                                        "Bağlantı kodu kopyalandı: ${couple.roomCode}",
+                                        android.widget.Toast.LENGTH_SHORT
+                                    ).show()
+                                },
+                                shape = CircleShape,
+                                color = PrimaryCoralSoft
+                            ) {
+                                Box(
+                                    modifier = Modifier.padding(6.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = IkappIcons.Copy,
+                                        contentDescription = "Kodu kopyala",
+                                        tint = PrimaryCoral,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                }
+                            }
+                        }
+                        if (!couple.partnerConnected) {
+                            Spacer(Modifier.height(6.dp))
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = ErrorRose.copy(alpha = 0.1f)
+                            ) {
+                                Text(
+                                    text = "${couple.partnerName} şu an oturumdan ayrıldı • Aynı kodla tekrar katılabilir",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        color = ErrorRose,
+                                        fontWeight = FontWeight.SemiBold
+                                    ),
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
                     }
                 }
 
                 Spacer(Modifier.height(14.dp))
-                Text(
-                    text = "Şu anki ruh halin",
-                    style = MaterialTheme.typography.labelMedium.copy(color = InkSecondary)
-                )
-                Spacer(Modifier.height(8.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    MoodType.entries.take(4).forEach { mood ->
+                    Text(
+                        text = "Şu anki ruh halin",
+                        style = MaterialTheme.typography.labelMedium.copy(color = InkSecondary)
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = PrimaryCoralSoft
+                        ) {
+                            Text(
+                                text = "${user.mood.emoji} ${user.mood.label}",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    color = PrimaryCoral,
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                        Text(
+                            text = "Kaydır →",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                color = InkSecondary.copy(alpha = 0.75f)
+                            )
+                        )
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                LazyRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    contentPadding = PaddingValues(horizontal = 2.dp)
+                ) {
+                    items(MoodType.entries, key = { it.name }) { mood ->
                         val selected = user.mood == mood
                         Surface(
-                            shape = RoundedCornerShape(16.dp),
+                            onClick = { onUpdateProfile(user.displayName, user.city, mood) },
+                            shape = RoundedCornerShape(18.dp),
                             color = if (selected) PrimaryCoralSoft else SurfacePill,
-                            modifier = Modifier
-                                .weight(1f)
-                                .clickable { onUpdateProfile(user.displayName, user.city, mood) }
+                            border = BorderStroke(
+                                width = if (selected) 1.5.dp else 1.dp,
+                                color = if (selected) PrimaryCoral else Color.White
+                            )
                         ) {
                             Column(
-                                modifier = Modifier.padding(vertical = 8.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
-                                Text(text = mood.emoji)
                                 Text(
-                                    text = mood.label.substringBefore(" "),
+                                    text = mood.emoji,
+                                    style = MaterialTheme.typography.headlineSmall
+                                )
+                                Text(
+                                    text = mood.label,
                                     style = MaterialTheme.typography.labelSmall.copy(
-                                        color = if (selected) PrimaryCoral else InkSecondary,
+                                        color = if (selected) PrimaryCoral else InkPrimary,
                                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
                                     ),
-                                    maxLines = 1
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
                             }
                         }
@@ -704,7 +806,7 @@ fun SettingsScreen(
         item {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 SecondaryPillButton(
-                    text = "${couple.partnerName} ile Eşleşmeyi Ayır",
+                    text = "Oturumdan Ayrıl",
                     onClick = { showUnpairConfirm = true },
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -777,16 +879,16 @@ fun SettingsScreen(
             onDismissRequest = { showUnpairConfirm = false },
             containerColor = Color(0xFFFDF7FA),
             shape = RoundedCornerShape(26.dp),
-            title = { Text("Eşleşmeyi ayırmak istediğine emin misin?") },
+            title = { Text("Oturumdan ayrılmak istediğine emin misin?") },
             text = {
                 Text(
-                    "İstediğin zaman yeni bir 6 haneli kod ile tekrar eşleşebilirsin.",
+                    "Ortak anılarınız ve verileriniz eşinde korunur. İstediğin zaman aynı ${couple.roomCode} kodu ile eşinin onayını alarak bu oturuma tekrar katılabilirsin.",
                     style = MaterialTheme.typography.bodyMedium
                 )
             },
             confirmButton = {
                 CoralPillButton(
-                    text = "Ayır",
+                    text = "Ayrıl",
                     height = 42.dp,
                     onClick = {
                         showUnpairConfirm = false

@@ -38,6 +38,8 @@ object HapticAndNotificationHelper {
     const val SECTION_VOICE = "VOICE"
     const val SECTION_QUESTION = "QUESTION"
     const val SECTION_TOUCH = "TOUCH"
+    const val SECTION_CALENDAR = "CALENDAR"
+    const val SECTION_REJOIN = "REJOIN"
 
     fun loadSavedHapticStrength(context: Context): HapticStrength {
         val raw = context.getSharedPreferences(PREFS_STATE, Context.MODE_PRIVATE)
