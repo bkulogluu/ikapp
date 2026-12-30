@@ -16,6 +16,7 @@ import com.example.ikapp.core.model.CountdownEvent
 import com.example.ikapp.core.model.CountdownEventType
 import com.example.ikapp.core.model.CoupleInfo
 import com.example.ikapp.core.model.CustomQuestionItem
+import com.example.ikapp.core.model.DailyCareState
 import com.example.ikapp.core.model.DailyPhotoItem
 import com.example.ikapp.core.model.DailyQuestionHistoryItem
 import com.example.ikapp.core.model.DailyQuestionState
@@ -25,6 +26,8 @@ import com.example.ikapp.core.model.HapticStrength
 import com.example.ikapp.core.model.HomeCustomization
 import com.example.ikapp.core.model.IkappUiState
 import com.example.ikapp.core.model.IncomingRejoinRequest
+import com.example.ikapp.core.model.MealSlot
+import com.example.ikapp.core.model.MemberCareLog
 import com.example.ikapp.core.model.MoodType
 import com.example.ikapp.core.model.NudgeItem
 import com.example.ikapp.core.model.PairingCodeInfo
@@ -96,6 +99,7 @@ interface IkappRepository {
     suspend fun unpair()
     fun resetSession()
     suspend fun updateProfile(displayName: String, city: CityPreset, mood: MoodType): RepoResult<Unit>
+    suspend fun updateProfilePhoto(avatarBase64: String?): RepoResult<Unit>
     fun updatePartnerCityForPreview(city: CityPreset)
     suspend fun addCountdownEvent(
         title: String,
@@ -146,6 +150,12 @@ interface IkappRepository {
     suspend fun submitCustomQuestionAnswer(questionId: String, answerText: String): RepoResult<Unit>
     suspend fun deleteCustomQuestion(questionId: String): RepoResult<Unit>
     fun simulatePartnerCustomAnswer(questionId: String)
+    suspend fun toggleMealLogged(slot: MealSlot): RepoResult<Unit>
+    suspend fun addSnackIntake(): RepoResult<Unit>
+    suspend fun removeLastSnackIntake(): RepoResult<Unit>
+    suspend fun addWaterIntake(): RepoResult<Unit>
+    suspend fun removeLastWaterIntake(): RepoResult<Unit>
+    fun simulatePartnerCare()
     fun setupPin(pin: String)
     fun verifyPin(pin: String): Boolean
     fun disableLock()
@@ -199,6 +209,7 @@ class LocalIkappRepository(
             todayQuestion = todayQuestion,
             questionHistory = history,
             customQuestions = if (couple != null) loadCustomQuestions() else emptyList(),
+            todayCare = if (couple != null) loadTodayCare() else null,
             latestDoodle = if (couple != null) loadDoodles().firstOrNull() ?: loadDoodle() else null,
             doodles = if (couple != null) loadDoodles() else emptyList(),
             latestNudge = if (couple != null) loadLatestNudge() else null,
@@ -561,6 +572,7 @@ class LocalIkappRepository(
             .remove(KEY_LAST_PHOTOS_LATEST_AT)
             .remove(KEY_VOICE_NOTES)
             .remove(KEY_CUSTOM_QUESTIONS)
+            .remove(KEY_TODAY_CARE)
             .apply()
         clearDoodleWidgetFile()
         PartnerLiveSyncService.stop(context)
@@ -577,6 +589,7 @@ class LocalIkappRepository(
                 todayQuestion = null,
                 questionHistory = emptyList(),
                 customQuestions = emptyList(),
+                todayCare = null,
                 latestDoodle = null,
                 doodles = emptyList(),
                 latestNudge = null,
@@ -616,6 +629,7 @@ class LocalIkappRepository(
             .remove(KEY_LAST_PHOTOS_LATEST_AT)
             .remove(KEY_VOICE_NOTES)
             .remove(KEY_CUSTOM_QUESTIONS)
+            .remove(KEY_TODAY_CARE)
             .apply()
         clearDoodleWidgetFile()
         PartnerLiveSyncService.stop(context)
@@ -632,6 +646,7 @@ class LocalIkappRepository(
                 todayQuestion = null,
                 questionHistory = emptyList(),
                 customQuestions = emptyList(),
+                todayCare = null,
                 latestDoodle = null,
                 doodles = emptyList(),
                 latestNudge = null,
@@ -661,6 +676,51 @@ class LocalIkappRepository(
             return when (val res = d1Client.updateProfile(baseUrl, updated.deviceToken, updated.displayName, city, mood, battery)) {
                 is RepoResult.Error -> {
                     updateState { it.copy(syncError = res.message) }
+                    res
+                }
+                is RepoResult.Success -> {
+                    updateState { it.copy(syncError = null) }
+                    RepoResult.Success(Unit)
+                }
+            }
+        }
+        return RepoResult.Success(Unit)
+    }
+
+    override suspend fun updateProfilePhoto(avatarBase64: String?): RepoResult<Unit> {
+        val current = _state.value.currentUser ?: return RepoResult.Error("Kullanıcı bulunamadı.")
+        val normalized = if (!avatarBase64.isNullOrBlank()) {
+            MediaHelper.normalizeOptionalAvatarBase64(avatarBase64)
+                ?: return RepoResult.Error("Profil fotoğrafı çok büyük, lütfen başka bir görsel seç.")
+        } else {
+            null
+        }
+        mutationCounter.incrementAndGet()
+        val battery = readDeviceBatteryPercent()
+        val updated = current.copy(
+            avatarBase64 = normalized,
+            batteryLevel = battery
+        )
+        saveUser(updated)
+        updateState { it.copy(currentUser = updated, syncError = null) }
+
+        val baseUrl = _state.value.apiBaseUrl
+        if (baseUrl.isNotBlank() && updated.deviceToken.isNotBlank()) {
+            return when (
+                val res = d1Client.updateProfile(
+                    baseUrl = baseUrl,
+                    token = updated.deviceToken,
+                    displayName = updated.displayName,
+                    city = updated.city,
+                    mood = updated.mood,
+                    battery = battery,
+                    avatarBase64 = normalized,
+                    updateAvatar = true
+                )
+            ) {
+                is RepoResult.Error -> {
+                    saveUser(current)
+                    updateState { it.copy(currentUser = current, syncError = res.message) }
                     res
                 }
                 is RepoResult.Success -> {
@@ -1712,6 +1772,81 @@ class LocalIkappRepository(
         updateState { it.copy(voiceNotes = updated) }
     }
 
+    override suspend fun toggleMealLogged(slot: MealSlot): RepoResult<Unit> {
+        val now = System.currentTimeMillis()
+        return updateMyCare { log -> log.toggleMeal(slot, now) }
+    }
+
+    override suspend fun addSnackIntake(): RepoResult<Unit> {
+        val now = System.currentTimeMillis()
+        return updateMyCare { log -> log.addSnack(now) }
+    }
+
+    override suspend fun removeLastSnackIntake(): RepoResult<Unit> {
+        return updateMyCare { log -> log.removeLastSnack() }
+    }
+
+    override suspend fun addWaterIntake(): RepoResult<Unit> {
+        val now = System.currentTimeMillis()
+        return updateMyCare { log -> log.addWater(now) }
+    }
+
+    override suspend fun removeLastWaterIntake(): RepoResult<Unit> {
+        return updateMyCare { log -> log.removeLastWater() }
+    }
+
+    override fun simulatePartnerCare() {
+        val todayKey = IkappFormatters.formatDateKey()
+        val now = System.currentTimeMillis()
+        val current = _state.value.todayCare?.takeIf { it.dateKey == todayKey }
+            ?: DailyCareState(dateKey = todayKey)
+        val partnerLog = MemberCareLog(
+            breakfastAtMillis = now - 4 * 3_600_000L,
+            lunchAtMillis = now - 90 * 60_000L,
+            snackTimesMillis = listOf(
+                now - 3 * 3_600_000L,
+                now - 45 * 60_000L
+            ),
+            waterTimesMillis = listOf(
+                now - 5 * 3_600_000L,
+                now - 2 * 3_600_000L,
+                now - 25 * 60_000L
+            )
+        )
+        val updated = current.copy(partner = partnerLog)
+        saveTodayCare(updated)
+        updateState { it.copy(todayCare = updated) }
+    }
+
+    private suspend fun updateMyCare(transform: (MemberCareLog) -> MemberCareLog): RepoResult<Unit> {
+        mutationCounter.incrementAndGet()
+        val todayKey = IkappFormatters.formatDateKey()
+        val current = _state.value.todayCare?.takeIf { it.dateKey == todayKey }
+            ?: DailyCareState(dateKey = todayKey)
+        val updatedMy = transform(current.my)
+        val optimistic = current.copy(my = updatedMy)
+        saveTodayCare(optimistic)
+        updateState { it.copy(todayCare = optimistic) }
+
+        val baseUrl = _state.value.apiBaseUrl
+        val token = _state.value.currentUser?.deviceToken.orEmpty()
+        if (baseUrl.isBlank() || token.isBlank()) {
+            return RepoResult.Success(Unit)
+        }
+
+        return when (val res = d1Client.saveDailyCare(baseUrl, token, todayKey, updatedMy)) {
+            is RepoResult.Error -> {
+                updateState { it.copy(syncError = res.message) }
+                res
+            }
+            is RepoResult.Success -> {
+                saveTodayCare(res.data)
+                updateState { it.copy(todayCare = res.data, syncError = null) }
+                RepoResult.Success(Unit)
+            }
+        }
+    }
+
     override fun setupPin(pin: String) {
         val sec = securityManager.savePin(pin)
         updateState { it.copy(securitySettings = sec) }
@@ -1760,7 +1895,8 @@ class LocalIkappRepository(
             city = dto.me.city,
             mood = dto.me.mood,
             batteryLevel = dto.me.battery,
-            deviceToken = token
+            deviceToken = token,
+            avatarBase64 = dto.me.avatarBase64
         )
         saveUser(user)
 
@@ -1776,7 +1912,8 @@ class LocalIkappRepository(
                 partnerBattery = partner.battery,
                 pairedAtMillis = dto.pairedAt ?: now,
                 anniversaryMillis = dto.anniversaryAt,
-                partnerConnected = dto.partnerConnected
+                partnerConnected = dto.partnerConnected,
+                partnerAvatarBase64 = partner.avatarBase64
             ).also { saveCouple(it) }
         } else {
             null
@@ -1950,6 +2087,11 @@ class LocalIkappRepository(
         saveVoiceNotes(voiceNotes)
         val customQuestions = dto.customQuestions.map { it.toItem() }
         saveCustomQuestions(customQuestions)
+        val todayCare = if (couple != null) {
+            (dto.todayCare ?: loadTodayCare()).also { saveTodayCare(it) }
+        } else {
+            null
+        }
 
         if (couple != null && baseUrl.isNotBlank()) {
             val newestPhoto = photos.maxByOrNull { it.createdAtMillis }?.let { p ->
@@ -2037,6 +2179,7 @@ class LocalIkappRepository(
                 todayQuestion = if (couple != null) todayState else null,
                 questionHistory = history,
                 customQuestions = if (couple != null) customQuestions else emptyList(),
+                todayCare = todayCare,
                 latestDoodle = if (couple != null) latestDoodle else null,
                 doodles = if (couple != null) doodles else emptyList(),
                 latestNudge = if (couple != null) latestNudge else null,
@@ -2284,6 +2427,7 @@ class LocalIkappRepository(
             put("mood", user.mood.name)
             put("battery", user.batteryLevel)
             put("deviceToken", user.deviceToken)
+            put("avatarBase64", user.avatarBase64 ?: JSONObject.NULL)
         }
         prefs.edit().putString(KEY_USER, obj.toString()).apply()
     }
@@ -2293,13 +2437,17 @@ class LocalIkappRepository(
         return runCatching {
             val obj = JSONObject(raw)
             val moodName = obj.optString("mood", MoodType.HAPPY.name)
+            val avatar = if (obj.has("avatarBase64") && !obj.isNull("avatarBase64")) {
+                obj.optString("avatarBase64").takeIf { it.isNotBlank() }
+            } else null
             UserProfile(
                 id = obj.getString("id"),
                 displayName = obj.getString("displayName"),
                 city = CityPresets.findByName(obj.optString("city", "İstanbul")),
                 mood = MoodType.entries.firstOrNull { it.name == moodName } ?: MoodType.HAPPY,
                 batteryLevel = obj.optInt("battery", 82),
-                deviceToken = obj.optString("deviceToken", "")
+                deviceToken = obj.optString("deviceToken", ""),
+                avatarBase64 = avatar
             )
         }.getOrNull()
     }
@@ -2315,6 +2463,7 @@ class LocalIkappRepository(
             put("partnerBattery", couple.partnerBattery)
             put("pairedAtMillis", couple.pairedAtMillis)
             put("partnerConnected", couple.partnerConnected)
+            put("partnerAvatarBase64", couple.partnerAvatarBase64 ?: JSONObject.NULL)
             couple.anniversaryMillis?.let { put("anniversaryMillis", it) }
         }
         prefs.edit().putString(KEY_COUPLE, obj.toString()).apply()
@@ -2325,6 +2474,9 @@ class LocalIkappRepository(
         return runCatching {
             val obj = JSONObject(raw)
             val moodName = obj.optString("partnerMood", MoodType.MISSING_YOU.name)
+            val partnerAvatar = if (obj.has("partnerAvatarBase64") && !obj.isNull("partnerAvatarBase64")) {
+                obj.optString("partnerAvatarBase64").takeIf { it.isNotBlank() }
+            } else null
             CoupleInfo(
                 coupleId = obj.getString("coupleId"),
                 roomCode = obj.optString("roomCode", "------"),
@@ -2335,7 +2487,8 @@ class LocalIkappRepository(
                 partnerBattery = obj.optInt("partnerBattery", 64),
                 pairedAtMillis = obj.getLong("pairedAtMillis"),
                 anniversaryMillis = if (obj.has("anniversaryMillis")) obj.getLong("anniversaryMillis") else null,
-                partnerConnected = obj.optBoolean("partnerConnected", true)
+                partnerConnected = obj.optBoolean("partnerConnected", true),
+                partnerAvatarBase64 = partnerAvatar
             )
         }.getOrNull()
     }
@@ -2886,6 +3039,24 @@ class LocalIkappRepository(
         return samples
     }
 
+    private fun saveTodayCare(care: DailyCareState) {
+        val obj = JSONObject().apply {
+            put("dateKey", care.dateKey)
+            put("my", D1JsonParser.memberCareToJson(care.dateKey, care.my))
+            put("partner", D1JsonParser.memberCareToJson(care.dateKey, care.partner))
+        }
+        prefs.edit().putString(KEY_TODAY_CARE, obj.toString()).apply()
+    }
+
+    private fun loadTodayCare(): DailyCareState {
+        val todayKey = IkappFormatters.formatDateKey()
+        val raw = prefs.getString(KEY_TODAY_CARE, null) ?: return DailyCareState(dateKey = todayKey)
+        return runCatching {
+            val parsed = D1JsonParser.parseDailyCare(JSONObject(raw))
+            if (parsed != null && parsed.dateKey == todayKey) parsed else DailyCareState(dateKey = todayKey)
+        }.getOrDefault(DailyCareState(dateKey = todayKey))
+    }
+
     companion object {
         private const val PREFS_NAME = "ikapp_state"
         private const val KEY_ONBOARDING = "onboarding_done"
@@ -2901,6 +3072,7 @@ class LocalIkappRepository(
         private const val KEY_TODAY_DATE_KEY = "today_date_key"
         private const val KEY_TODAY_MY_ANSWER = "today_my_answer"
         private const val KEY_TODAY_PARTNER_ANSWER = "today_partner_answer"
+        private const val KEY_TODAY_CARE = "today_care_json"
         private const val KEY_DOODLE = "p2_doodle_json"
         private const val KEY_DOODLES = "p2_doodles_json"
         private const val KEY_LAST_DOODLE_CREATED_AT = "p2_last_doodle_ts"

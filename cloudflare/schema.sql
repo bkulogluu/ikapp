@@ -9,8 +9,12 @@ CREATE TABLE IF NOT EXISTS couples (
     expires_at INTEGER NOT NULL,
     paired_at INTEGER,
     anniversary_at INTEGER,
+    unpaired_at INTEGER,
+    last_activity_at INTEGER,
     created_at INTEGER NOT NULL
 );
+
+CREATE INDEX IF NOT EXISTS idx_couples_cleanup ON couples(unpaired_at, last_activity_at);
 
 CREATE TABLE IF NOT EXISTS members (
     device_token TEXT PRIMARY KEY,
@@ -23,6 +27,7 @@ CREATE TABLE IF NOT EXISTS members (
     timezone TEXT NOT NULL DEFAULT 'Europe/Istanbul',
     mood TEXT NOT NULL DEFAULT 'HAPPY',
     battery INTEGER NOT NULL DEFAULT 100,
+    avatar_base64 TEXT,
     updated_at INTEGER NOT NULL,
     revoked_at INTEGER,
     UNIQUE (couple_id, role),
@@ -243,3 +248,22 @@ CREATE TABLE IF NOT EXISTS rejoin_requests (
 
 CREATE INDEX IF NOT EXISTS idx_rejoin_requests_couple_status
     ON rejoin_requests(couple_id, status, created_at DESC);
+
+-- Günlük yemek (öğün) ve su takibi (çift başına günlük en fazla 2 satır)
+CREATE TABLE IF NOT EXISTS daily_care_logs (
+    couple_id TEXT NOT NULL,
+    date_key TEXT NOT NULL,
+    device_token TEXT NOT NULL,
+    breakfast_at INTEGER,
+    lunch_at INTEGER,
+    dinner_at INTEGER,
+    snack_at INTEGER,
+    snack_times_json TEXT NOT NULL DEFAULT '[]',
+    water_times_json TEXT NOT NULL DEFAULT '[]',
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (couple_id, date_key, device_token),
+    FOREIGN KEY (couple_id) REFERENCES couples(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_daily_care_couple_date
+    ON daily_care_logs(couple_id, date_key DESC);

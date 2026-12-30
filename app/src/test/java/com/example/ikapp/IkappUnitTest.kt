@@ -5,7 +5,10 @@ import com.example.ikapp.core.data.CalendarCustomizationPolicy
 import com.example.ikapp.core.data.CalendarPolicy
 import com.example.ikapp.core.data.D1JsonParser
 import com.example.ikapp.core.data.DailyAnswerLockPolicy
+import com.example.ikapp.core.data.HomeBentoLayoutPolicy
 import com.example.ikapp.core.data.HomeCustomizationPolicy
+import com.example.ikapp.core.data.HomeDoodleShowcasePolicy
+import com.example.ikapp.core.data.HomeLayoutBlock
 import com.example.ikapp.core.data.HomePhotoShowcasePolicy
 import com.example.ikapp.core.data.NudgeCooldownPolicy
 import com.example.ikapp.core.data.PartnerNotificationPolicy
@@ -392,28 +395,38 @@ class IkappUnitTest {
     @Test
     fun homeCustomizationPolicy_reordersTogglesAndRoundTripsSerialization() {
         val initial = HomeCustomization()
-        // 1) Kart taşıma (yukarı / aşağı) ve sınır kontrolü
+        assertEquals(HomeCustomization.DEFAULT_HIDDEN_SECTIONS, initial.hiddenSections)
+        assertTrue(initial.bentoLayout)
+        assertTrue(initial.showProfileAvatars)
+        assertTrue(initial.mergeRecentMoments)
+        assertTrue(initial.showStatusPillsInHero)
+
+        // 1) Kart taşıma (yukarı / aşağı) ve sınır kontrolü (MEAL_WATER index 3, COUNTDOWN index 4 -> 3)
         val movedUp = HomeCustomizationPolicy.moveSection(initial, HomeSectionType.COUNTDOWN, -1)
-        assertEquals(HomeSectionType.COUNTDOWN, movedUp.sectionOrder[2])
+        assertEquals(HomeSectionType.COUNTDOWN, movedUp.sectionOrder[3])
         val topUnchanged = HomeCustomizationPolicy.moveSection(initial, HomeSectionType.DISTANCE_HERO, -1)
         assertEquals(initial.normalizedOrder, topUnchanged.normalizedOrder)
 
         // 2) Görünürlük kapatma & son görünür kartı koruma
         var cfg = movedUp
         for (sec in HomeSectionType.entries.drop(1)) {
-            cfg = HomeCustomizationPolicy.toggleVisibility(cfg, sec)
+            if (!cfg.hiddenSections.contains(sec)) {
+                cfg = HomeCustomizationPolicy.toggleVisibility(cfg, sec)
+            }
         }
         assertEquals(1, cfg.visibleSections.size)
         // Son kalan kart gizlenemez
         val attemptedEmpty = HomeCustomizationPolicy.toggleVisibility(cfg, cfg.visibleSections.first())
         assertEquals(1, attemptedEmpty.visibleSections.size)
 
-        // 3) Serileştirme / geri yükleme (tema, kompakt mod, motto temizleme, sıra ve gizli kartlar)
+        // 3) Serileştirme / geri yükleme (tema, kompakt mod, yeni Bento kontrolleri, motto, sıra ve gizli kartlar)
         val customized = HomeCustomization(
             sectionOrder = listOf(
                 HomeSectionType.SECRET_TOUCH,
+                HomeSectionType.MEAL_WATER,
                 HomeSectionType.LATEST_DOODLE,
                 HomeSectionType.DAILY_PHOTO,
+                HomeSectionType.MINI_CALENDAR,
                 HomeSectionType.COUNTDOWN,
                 HomeSectionType.DISTANCE_HERO,
                 HomeSectionType.NUDGE,
@@ -423,7 +436,11 @@ class IkappUnitTest {
             hiddenSections = setOf(HomeSectionType.QUICK_ACTIONS),
             themePreset = HomeThemePreset.LAVENDER_DREAM,
             customMotto = "  Mesafeler\nsadece sayı ♡  ",
-            compactMode = true
+            compactMode = true,
+            bentoLayout = false,
+            showProfileAvatars = false,
+            mergeRecentMoments = false,
+            showStatusPillsInHero = false
         )
         val encoded = HomeCustomizationPolicy.serialize(customized)
         val decoded = HomeCustomizationPolicy.deserialize(encoded)
@@ -432,18 +449,170 @@ class IkappUnitTest {
         assertEquals(HomeThemePreset.LAVENDER_DREAM, decoded.themePreset)
         assertEquals("Mesafeler sadece sayı ♡", decoded.customMotto)
         assertTrue(decoded.compactMode)
+        assertFalse(decoded.bentoLayout)
+        assertFalse(decoded.showProfileAvatars)
+        assertFalse(decoded.mergeRecentMoments)
+        assertFalse(decoded.showStatusPillsInHero)
 
-        // 4) Eski kayıt (yeni çizim/fotoğraf bölümleri yokken kaydedilmiş) yeni bölümleri otomatik ekler
+        // 4) Eski kayıt (MINI_CALENDAR yokken kaydedilmiş) MINI_CALENDAR'ı gizli başlatır; diğer flagler varsayılan true
         val legacyDecoded = HomeCustomizationPolicy.deserialize(
             "order=DISTANCE_HERO,NUDGE,SECRET_TOUCH,COUNTDOWN,DAILY_QUESTION,QUICK_ACTIONS\nhidden=\ntheme=ROMANTIC_CORAL\ncompact=false\nmotto="
         )
+        assertTrue(legacyDecoded.hiddenSections.contains(HomeSectionType.MINI_CALENDAR))
+        assertFalse(legacyDecoded.hiddenSections.contains(HomeSectionType.QUICK_ACTIONS))
+        assertTrue(legacyDecoded.bentoLayout)
+        assertTrue(legacyDecoded.showProfileAvatars)
+        assertTrue(legacyDecoded.mergeRecentMoments)
+        assertTrue(legacyDecoded.showStatusPillsInHero)
         assertTrue(legacyDecoded.normalizedOrder.contains(HomeSectionType.LATEST_DOODLE))
         assertTrue(legacyDecoded.normalizedOrder.contains(HomeSectionType.DAILY_PHOTO))
+        assertTrue(legacyDecoded.normalizedOrder.contains(HomeSectionType.MEAL_WATER))
+        assertTrue(legacyDecoded.normalizedOrder.contains(HomeSectionType.MINI_CALENDAR))
 
-        // 5) Boş veya bozuk veri varsayılana güvenli döner
+        // 4b) MINI_CALENDAR order içinde yer alıp hidden= boşsa görünür kalır
+        val explicitVisible = HomeCustomizationPolicy.deserialize(
+            "order=DISTANCE_HERO,NUDGE,MINI_CALENDAR\nhidden=\ntheme=ROMANTIC_CORAL"
+        )
+        assertFalse(explicitVisible.hiddenSections.contains(HomeSectionType.MINI_CALENDAR))
+
+        // 5) "hidden" anahtarı hiç yoksa varsayılan gizli set uygulanır
+        val missingHidden = HomeCustomizationPolicy.deserialize(
+            "order=DISTANCE_HERO,NUDGE\ntheme=ROMANTIC_CORAL"
+        )
+        assertEquals(HomeCustomization.DEFAULT_HIDDEN_SECTIONS, missingHidden.hiddenSections)
+
+        // 6) Boş veya bozuk veri varsayılana güvenli döner
         val fallback = HomeCustomizationPolicy.deserialize(null)
         assertEquals(HomeSectionType.entries, fallback.normalizedOrder)
-        assertTrue(fallback.hiddenSections.isEmpty())
+        assertEquals(HomeCustomization.DEFAULT_HIDDEN_SECTIONS, fallback.hiddenSections)
+    }
+
+    @Test
+    fun homeBentoLayoutPolicy_buildsFourLayerBentoAndRespectsCustomizations() {
+        // 1) Varsayılan düzen: Hero ve klasik NUDGE ayrı, Tılsımlar & Özetler 2'li, Anılar tek vitrin
+        val defaultBlocks = HomeBentoLayoutPolicy.buildBlocks(HomeCustomization())
+        assertEquals(
+            listOf(
+                HomeLayoutBlock.Single(HomeSectionType.DISTANCE_HERO),
+                HomeLayoutBlock.Single(HomeSectionType.NUDGE),
+                HomeLayoutBlock.TwoColumnRow(HomeSectionType.SECRET_TOUCH, HomeSectionType.MEAL_WATER),
+                HomeLayoutBlock.TwoColumnRow(HomeSectionType.COUNTDOWN, HomeSectionType.DAILY_QUESTION),
+                HomeLayoutBlock.MergedMomentsShowcase(defaultTab = HomeSectionType.LATEST_DOODLE)
+            ),
+            defaultBlocks
+        )
+
+        // 2) Sıra değişimi sol/sağ eşleşmesini ve başlangıç sekmesini yansıtır; MINI_CALENDAR açıkken tek blok olur
+        val swapped = HomeCustomization(
+            sectionOrder = listOf(
+                HomeSectionType.NUDGE,
+                HomeSectionType.DISTANCE_HERO,
+                HomeSectionType.MEAL_WATER,
+                HomeSectionType.SECRET_TOUCH,
+                HomeSectionType.MINI_CALENDAR,
+                HomeSectionType.DAILY_PHOTO,
+                HomeSectionType.LATEST_DOODLE,
+                HomeSectionType.DAILY_QUESTION,
+                HomeSectionType.COUNTDOWN,
+                HomeSectionType.QUICK_ACTIONS
+            ),
+            hiddenSections = setOf(HomeSectionType.QUICK_ACTIONS)
+        )
+        assertEquals(
+            listOf(
+                HomeLayoutBlock.Single(HomeSectionType.NUDGE),
+                HomeLayoutBlock.Single(HomeSectionType.DISTANCE_HERO),
+                HomeLayoutBlock.TwoColumnRow(HomeSectionType.MEAL_WATER, HomeSectionType.SECRET_TOUCH),
+                HomeLayoutBlock.Single(HomeSectionType.MINI_CALENDAR),
+                HomeLayoutBlock.MergedMomentsShowcase(defaultTab = HomeSectionType.DAILY_PHOTO),
+                HomeLayoutBlock.TwoColumnRow(HomeSectionType.DAILY_QUESTION, HomeSectionType.COUNTDOWN)
+            ),
+            HomeBentoLayoutPolicy.buildBlocks(swapped)
+        )
+
+        // 3) Eşli bloklardan biri gizlenirse diğeri tek sütuna düşer
+        val hiddenPair = HomeCustomization(
+            hiddenSections = setOf(
+                HomeSectionType.MINI_CALENDAR,
+                HomeSectionType.QUICK_ACTIONS,
+                HomeSectionType.MEAL_WATER,
+                HomeSectionType.DAILY_QUESTION
+            )
+        )
+        val hiddenPairBlocks = HomeBentoLayoutPolicy.buildBlocks(hiddenPair)
+        assertTrue(hiddenPairBlocks.contains(HomeLayoutBlock.Single(HomeSectionType.SECRET_TOUCH)))
+        assertTrue(hiddenPairBlocks.contains(HomeLayoutBlock.Single(HomeSectionType.COUNTDOWN)))
+
+        // 4) Classic (bentoLayout = false) her bölümü tek sütun olarak döner
+        val classicBlocks = HomeBentoLayoutPolicy.buildBlocks(HomeCustomization(bentoLayout = false))
+        assertTrue(classicBlocks.contains(HomeLayoutBlock.Single(HomeSectionType.DISTANCE_HERO)))
+        assertTrue(classicBlocks.contains(HomeLayoutBlock.Single(HomeSectionType.NUDGE)))
+        assertTrue(classicBlocks.none { it is HomeLayoutBlock.TwoColumnRow })
+        assertTrue(classicBlocks.none { it is HomeLayoutBlock.MergedMomentsShowcase })
+
+        // 5) Z Flip kapak ekranı (allowMultiColumn = false) 2'li satırları açar, Anı vitrinini korur
+        val coverBlocks = HomeBentoLayoutPolicy.buildBlocks(HomeCustomization(), allowMultiColumn = false)
+        assertTrue(coverBlocks.contains(HomeLayoutBlock.Single(HomeSectionType.NUDGE)))
+        assertTrue(coverBlocks.none { it is HomeLayoutBlock.TwoColumnRow })
+        assertTrue(coverBlocks.contains(HomeLayoutBlock.Single(HomeSectionType.SECRET_TOUCH)))
+        assertTrue(coverBlocks.contains(HomeLayoutBlock.Single(HomeSectionType.MEAL_WATER)))
+        assertTrue(coverBlocks.contains(HomeLayoutBlock.MergedMomentsShowcase(HomeSectionType.LATEST_DOODLE)))
+
+        // 6) Alt ayar kapalıyken (mergeRecentMoments = false) çizim ve fotoğraf bağımsız kartlar döner
+        val separateBlocks = HomeBentoLayoutPolicy.buildBlocks(
+            HomeCustomization(mergeRecentMoments = false)
+        )
+        assertTrue(separateBlocks.contains(HomeLayoutBlock.Single(HomeSectionType.LATEST_DOODLE)))
+        assertTrue(separateBlocks.contains(HomeLayoutBlock.Single(HomeSectionType.DAILY_PHOTO)))
+    }
+
+    @Test
+    fun memberCareLog_togglesMealsAndTracksWaterTimestamps() {
+        assertEquals(3, com.example.ikapp.core.model.MealSlot.entries.size)
+        val base = com.example.ikapp.core.model.MemberCareLog()
+        assertEquals(0, base.eatenMealCount)
+        assertEquals(0, base.snackCount)
+        assertNull(base.lastSnackAtMillis)
+        assertEquals(0, base.waterCount)
+        assertNull(base.lastWaterAtMillis)
+
+        val breakfastChecked = base.toggleMeal(com.example.ikapp.core.model.MealSlot.BREAKFAST, 1_700_000_100_000L)
+        assertEquals(1, breakfastChecked.eatenMealCount)
+        assertEquals(1_700_000_100_000L, breakfastChecked.mealTime(com.example.ikapp.core.model.MealSlot.BREAKFAST))
+
+        val breakfastUnchecked = breakfastChecked.toggleMeal(com.example.ikapp.core.model.MealSlot.BREAKFAST, 1_700_000_200_000L)
+        assertEquals(0, breakfastUnchecked.eatenMealCount)
+        assertNull(breakfastUnchecked.mealTime(com.example.ikapp.core.model.MealSlot.BREAKFAST))
+
+        var snackLog = breakfastChecked.addSnack(1_700_000_250_000L).addSnack(1_700_000_450_000L)
+        assertEquals(2, snackLog.snackCount)
+        assertEquals(1_700_000_450_000L, snackLog.lastSnackAtMillis)
+        snackLog = snackLog.removeLastSnack()
+        assertEquals(1, snackLog.snackCount)
+        assertEquals(1_700_000_250_000L, snackLog.lastSnackAtMillis)
+
+        var cappedSnacks = base
+        for (i in 1..30) {
+            cappedSnacks = cappedSnacks.addSnack(1_700_000_000_000L + i * 60_000L)
+        }
+        assertEquals(24, cappedSnacks.snackCount)
+        assertEquals(1_700_000_000_000L + 30 * 60_000L, cappedSnacks.lastSnackAtMillis)
+
+        var waterLog = breakfastChecked.addWater(1_700_000_300_000L).addWater(1_700_000_600_000L)
+        assertEquals(2, waterLog.waterCount)
+        assertEquals(1_700_000_600_000L, waterLog.lastWaterAtMillis)
+
+        waterLog = waterLog.removeLastWater()
+        assertEquals(1, waterLog.waterCount)
+        assertEquals(1_700_000_300_000L, waterLog.lastWaterAtMillis)
+
+        // En fazla 24 su kaydı tutulur
+        var capped = base
+        for (i in 1..30) {
+            capped = capped.addWater(1_700_000_000_000L + i * 60_000L)
+        }
+        assertEquals(24, capped.waterCount)
+        assertEquals(1_700_000_000_000L + 30 * 60_000L, capped.lastWaterAtMillis)
     }
 
     @Test
@@ -662,5 +831,79 @@ class IkappUnitTest {
         assertEquals("CANCELLED", D1JsonParser.resolveRejoinPollStatusKind("CANCELLED"))
         assertEquals("EXPIRED", D1JsonParser.resolveRejoinPollStatusKind("EXPIRED"))
         assertEquals("EXPIRED", D1JsonParser.resolveRejoinPollStatusKind("UNKNOWN"))
+    }
+
+    @Test
+    fun homeDoodleShowcasePolicy_selectsLatestPartnerAndMyDoodlesNewestFirst() {
+        assertTrue(HomeDoodleShowcasePolicy.selectCoupleShowcaseDoodles(emptyList()).isEmpty())
+
+        val d = { id: String, isMine: Boolean, ts: Long ->
+            com.example.ikapp.core.model.DoodleItem(
+                id = id,
+                senderName = if (isMine) "Ben" else "Deniz",
+                isMine = isMine,
+                imageBase64 = "b64-$id",
+                note = "n-$id",
+                createdAtMillis = ts
+            )
+        }
+
+        val onlyMine = listOf(d("m1", true, 100L), d("m2", true, 250L))
+        assertEquals(listOf("m2"), HomeDoodleShowcasePolicy.selectCoupleShowcaseDoodles(onlyMine).map { it.id })
+
+        val both = listOf(
+            d("p1", false, 100L),
+            d("m1", true, 150L),
+            d("p2", false, 300L),
+            d("m2", true, 200L)
+        )
+        assertEquals(
+            listOf("p2", "m2"),
+            HomeDoodleShowcasePolicy.selectCoupleShowcaseDoodles(both).map { it.id }
+        )
+
+        val mineNewer = both + d("m3", true, 500L)
+        assertEquals(
+            listOf("m3", "p2"),
+            HomeDoodleShowcasePolicy.selectCoupleShowcaseDoodles(mineNewer).map { it.id }
+        )
+    }
+
+    @Test
+    fun profilePhoto_normalizesOptionalAvatarAndDefaultsToNull() {
+        assertNull(MediaHelper.normalizeOptionalAvatarBase64(null))
+        assertNull(MediaHelper.normalizeOptionalAvatarBase64(""))
+        assertNull(MediaHelper.normalizeOptionalAvatarBase64("   "))
+        assertNull(MediaHelper.normalizeOptionalAvatarBase64("data:image/jpeg;base64,   "))
+
+        val cleanPayload = "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAA=="
+        assertEquals(
+            cleanPayload,
+            MediaHelper.normalizeOptionalAvatarBase64("  data:image/jpeg;base64,$cleanPayload  ")
+        )
+        assertEquals(cleanPayload, MediaHelper.normalizeOptionalAvatarBase64(cleanPayload))
+
+        val oversized = "A".repeat(MediaHelper.MAX_AVATAR_BASE64_LEN + 1)
+        assertNull(MediaHelper.normalizeOptionalAvatarBase64(oversized))
+
+        val city = com.example.ikapp.core.model.CityPresets.findByName("İstanbul")
+        val user = com.example.ikapp.core.model.UserProfile(
+            id = "a",
+            displayName = "Ali",
+            city = city
+        )
+        assertNull(user.avatarBase64)
+        assertEquals(cleanPayload, user.copy(avatarBase64 = cleanPayload).avatarBase64)
+
+        val couple = com.example.ikapp.core.model.CoupleInfo(
+            coupleId = "c1",
+            roomCode = "123456",
+            partnerId = "b",
+            partnerName = "Deniz",
+            partnerCity = city,
+            pairedAtMillis = 1L
+        )
+        assertNull(couple.partnerAvatarBase64)
+        assertEquals(cleanPayload, couple.copy(partnerAvatarBase64 = cleanPayload).partnerAvatarBase64)
     }
 }

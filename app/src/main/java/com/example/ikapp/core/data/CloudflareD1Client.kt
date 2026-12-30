@@ -9,6 +9,8 @@ import com.example.ikapp.core.model.CityPreset
 import com.example.ikapp.core.model.CityPresets
 import com.example.ikapp.core.model.CountdownEvent
 import com.example.ikapp.core.model.CountdownEventType
+import com.example.ikapp.core.model.DailyCareState
+import com.example.ikapp.core.model.MemberCareLog
 import com.example.ikapp.core.model.MoodType
 import java.io.BufferedReader
 import java.io.InputStreamReader
@@ -30,7 +32,8 @@ data class D1MemberDto(
     val displayName: String,
     val city: CityPreset,
     val mood: MoodType,
-    val battery: Int
+    val battery: Int,
+    val avatarBase64: String? = null
 )
 
 data class D1QuestionDto(
@@ -161,6 +164,7 @@ data class D1CoupleStateDto(
     val favoritePhotoIds: Set<String> = emptySet(),
     val voiceNotes: List<D1VoiceNoteMetaDto> = emptyList(),
     val customQuestions: List<D1CustomQuestionDto> = emptyList(),
+    val todayCare: DailyCareState? = null,
     val partnerTouchHolding: Boolean = false,
     val partnerTouchStartedAt: Long = 0L
 )
@@ -392,9 +396,11 @@ class CloudflareD1Client {
     suspend fun fetchState(
         baseUrl: String,
         token: String,
-        dateKey: String
+        dateKey: String,
+        isBackground: Boolean = false
     ): RepoResult<D1CoupleStateDto> = withContext(Dispatchers.IO) {
-        when (val res = request("GET", "$baseUrl/state?date=$dateKey", token = token, body = null)) {
+        val query = if (isBackground) "date=$dateKey&bg=1" else "date=$dateKey"
+        when (val res = request("GET", "$baseUrl/state?$query", token = token, body = null)) {
             is RepoResult.Error -> res
             is RepoResult.Success -> runCatching {
                 RepoResult.Success(D1JsonParser.parseCoupleState(res.data))
@@ -408,7 +414,9 @@ class CloudflareD1Client {
         displayName: String,
         city: CityPreset,
         mood: MoodType,
-        battery: Int
+        battery: Int,
+        avatarBase64: String? = null,
+        updateAvatar: Boolean = false
     ): RepoResult<Unit> = withContext(Dispatchers.IO) {
         val body = JSONObject().apply {
             put("displayName", displayName)
@@ -418,6 +426,9 @@ class CloudflareD1Client {
             put("timezone", city.timezoneId)
             put("mood", mood.name)
             put("battery", battery)
+            if (updateAvatar) {
+                put("avatarBase64", avatarBase64 ?: JSONObject.NULL)
+            }
         }
         when (val res = request("POST", "$baseUrl/profile", token = token, body = body)) {
             is RepoResult.Error -> res
@@ -937,6 +948,25 @@ class CloudflareD1Client {
         }
     }
 
+    suspend fun saveDailyCare(
+        baseUrl: String,
+        token: String,
+        dateKey: String,
+        myLog: MemberCareLog
+    ): RepoResult<DailyCareState> = withContext(Dispatchers.IO) {
+        val body = D1JsonParser.memberCareToJson(dateKey, myLog)
+        when (val res = request("POST", "$baseUrl/care", token = token, body = body)) {
+            is RepoResult.Error -> res
+            is RepoResult.Success -> {
+                val parsed = D1JsonParser.parseDailyCare(
+                    if (res.data.isNull("todayCare")) null else res.data.optJSONObject("todayCare")
+                )
+                if (parsed != null) RepoResult.Success(parsed)
+                else RepoResult.Error("Yemek ve su bilgisi güncellenemedi.")
+            }
+        }
+    }
+
     private fun request(
         method: String,
         fullUrl: String,
@@ -1103,8 +1133,62 @@ object D1JsonParser {
                     add(parseCustomQuestion(customQuestionsArr.getJSONObject(i)))
                 }
             },
+            todayCare = parseDailyCare(if (obj.isNull("todayCare")) null else obj.optJSONObject("todayCare")),
             partnerTouchHolding = obj.optBoolean("partnerTouchHolding", false),
             partnerTouchStartedAt = obj.optLong("partnerTouchStartedAt", 0L)
+        )
+    }
+
+    fun memberCareToJson(dateKey: String, log: MemberCareLog): JSONObject = JSONObject().apply {
+        put("dateKey", dateKey)
+        put("breakfastAt", log.breakfastAtMillis ?: JSONObject.NULL)
+        put("lunchAt", log.lunchAtMillis ?: JSONObject.NULL)
+        put("dinnerAt", log.dinnerAtMillis ?: JSONObject.NULL)
+        put("snackAt", log.lastSnackAtMillis ?: JSONObject.NULL)
+        val snackArr = JSONArray()
+        log.snackTimesMillis.sorted().takeLast(24).forEach { snackArr.put(it) }
+        put("snackTimes", snackArr)
+        val waterArr = JSONArray()
+        log.waterTimesMillis.sorted().takeLast(24).forEach { waterArr.put(it) }
+        put("waterTimes", waterArr)
+    }
+
+    fun parseMemberCareLog(o: JSONObject?): MemberCareLog {
+        if (o == null) return MemberCareLog()
+        fun optPosLong(key: String): Long? {
+            if (!o.has(key) || o.isNull(key)) return null
+            return o.optLong(key, 0L).takeIf { it > 0L }
+        }
+        fun parseLongList(key: String): List<Long> {
+            val arr = o.optJSONArray(key) ?: return emptyList()
+            return buildList {
+                for (i in 0 until arr.length()) {
+                    val ts = arr.optLong(i, 0L)
+                    if (ts > 0L) add(ts)
+                }
+            }.sorted().takeLast(24)
+        }
+        val parsedSnacks = parseLongList("snackTimes")
+        val legacySnack = optPosLong("snackAt")
+        val snackTimes = if (parsedSnacks.isNotEmpty()) parsedSnacks else listOfNotNull(legacySnack)
+        return MemberCareLog(
+            breakfastAtMillis = optPosLong("breakfastAt"),
+            lunchAtMillis = optPosLong("lunchAt"),
+            dinnerAtMillis = optPosLong("dinnerAt"),
+            snackTimesMillis = snackTimes,
+            waterTimesMillis = parseLongList("waterTimes")
+        )
+    }
+
+    fun parseDailyCare(o: JSONObject?): DailyCareState? {
+        if (o == null) return null
+        val dateKey = o.optString("dateKey").takeIf { it.isNotBlank() } ?: return null
+        val myObj = if (o.isNull("my")) null else o.optJSONObject("my")
+        val partnerObj = if (o.isNull("partner")) null else o.optJSONObject("partner")
+        return DailyCareState(
+            dateKey = dateKey,
+            my = parseMemberCareLog(myObj),
+            partner = parseMemberCareLog(partnerObj)
         )
     }
 
@@ -1166,11 +1250,15 @@ object D1JsonParser {
                 timezoneId = obj.optString("timezone", "Europe/Istanbul")
             )
         val moodStr = obj.optString("mood", MoodType.HAPPY.name)
+        val avatar = if (obj.has("avatarBase64") && !obj.isNull("avatarBase64")) {
+            obj.optString("avatarBase64").takeIf { it.isNotBlank() }
+        } else null
         return D1MemberDto(
             displayName = obj.optString("displayName", "—"),
             city = preset,
             mood = MoodType.entries.firstOrNull { it.name == moodStr } ?: MoodType.HAPPY,
-            battery = obj.optInt("battery", 80)
+            battery = obj.optInt("battery", 80),
+            avatarBase64 = avatar
         )
     }
 

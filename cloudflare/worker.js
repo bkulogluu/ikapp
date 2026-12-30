@@ -8,9 +8,14 @@
 const PAIR_CODE_TTL_MS = 15 * 60 * 1000;
 const REJOIN_REQUEST_TTL_MS = 5 * 60 * 1000;
 const REJOIN_PICKUP_GRACE_MS = 60 * 1000;
+const INACTIVE_RETENTION_DAYS = 60;
+const INACTIVE_RETENTION_MS = INACTIVE_RETENTION_DAYS * 24 * 60 * 60 * 1000;
+const ACTIVITY_TOUCH_INTERVAL_MS = 6 * 60 * 60 * 1000;
+const REJOIN_HISTORY_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const RATE_LIMIT_WINDOW_MS = 10 * 60 * 1000;
 const RATE_LIMIT_MAX_ATTEMPTS = 20;
 const MAX_MEDIA_BASE64_LEN = 350_000;
+const MAX_AVATAR_BASE64_LEN = 120_000;
 const NUDGE_COOLDOWN_MS = 3_000;
 const TOUCH_HOLD_LEASE_MS = 4_500;
 const TOUCH_NOTIFY_WINDOW_MS = 15_000;
@@ -67,6 +72,18 @@ function sanitizeMood(raw) {
   return ALLOWED_MOODS.has(val) ? val : "HAPPY";
 }
 
+function sanitizeAvatarBase64(raw) {
+  if (raw === null || raw === undefined) return { ok: true, value: null };
+  const trimmed = String(raw).trim();
+  if (trimmed === "") return { ok: true, value: null };
+  const cleaned = trimmed.replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, "");
+  if (cleaned === "") return { ok: true, value: null };
+  if (cleaned.length > MAX_AVATAR_BASE64_LEN) {
+    return { ok: false, error: "Profil fotoğrafı çok büyük." };
+  }
+  return { ok: true, value: cleaned };
+}
+
 function mapMember(row) {
   if (!row) return null;
   return {
@@ -78,6 +95,7 @@ function mapMember(row) {
     timezone: row.timezone,
     mood: row.mood,
     battery: row.battery,
+    avatarBase64: row.avatar_base64 || null,
     updatedAt: row.updated_at,
     isActive: row.revoked_at === null || row.revoked_at === undefined
   };
@@ -120,6 +138,68 @@ function sanitizeTimeMin(val) {
   const num = Number(val);
   if (!Number.isFinite(num)) return null;
   return Math.max(0, Math.min(1439, Math.round(num)));
+}
+
+function sanitizeOptionalEpoch(val) {
+  if (val === null || val === undefined || val === "") return null;
+  const num = Number(val);
+  if (!Number.isFinite(num) || num <= 0) return null;
+  return Math.round(num);
+}
+
+function sanitizeTimeList(arr) {
+  if (!Array.isArray(arr)) return [];
+  const cleaned = [];
+  for (const item of arr) {
+    const num = Number(item);
+    if (Number.isFinite(num) && num > 0) {
+      cleaned.push(Math.round(num));
+    }
+  }
+  cleaned.sort((a, b) => a - b);
+  return cleaned.slice(-24);
+}
+
+function parseTimeListJson(raw) {
+  if (typeof raw !== "string" || !raw.trim()) return [];
+  try {
+    return sanitizeTimeList(JSON.parse(raw));
+  } catch (_e) {
+    return [];
+  }
+}
+
+async function buildDailyCareState(env, coupleId, myToken, dateKey) {
+  const rows = await env.DB.prepare(
+    "SELECT device_token, breakfast_at, lunch_at, dinner_at, snack_at, snack_times_json, water_times_json FROM daily_care_logs WHERE couple_id = ? AND date_key = ?"
+  ).bind(coupleId, dateKey).all();
+
+  const empty = () => ({
+    breakfastAt: null,
+    lunchAt: null,
+    dinnerAt: null,
+    snackTimes: [],
+    waterTimes: []
+  });
+  let my = empty();
+  let partner = empty();
+
+  for (const r of rows.results || []) {
+    const parsedSnacks = parseTimeListJson(r.snack_times_json);
+    const legacySnack = sanitizeOptionalEpoch(r.snack_at);
+    const snackTimes = parsedSnacks.length > 0 ? parsedSnacks : (legacySnack ? [legacySnack] : []);
+    const mapped = {
+      breakfastAt: sanitizeOptionalEpoch(r.breakfast_at),
+      lunchAt: sanitizeOptionalEpoch(r.lunch_at),
+      dinnerAt: sanitizeOptionalEpoch(r.dinner_at),
+      snackTimes,
+      waterTimes: parseTimeListJson(r.water_times_json)
+    };
+    if (r.device_token === myToken) my = mapped;
+    else partner = mapped;
+  }
+
+  return { dateKey, my, partner };
 }
 
 function mapCalendarEvent(row, me) {
@@ -203,6 +283,61 @@ async function getMember(env, request) {
   return await env.DB.prepare("SELECT * FROM members WHERE device_token = ? AND revoked_at IS NULL")
     .bind(token)
     .first();
+}
+
+async function touchCoupleActivity(env, coupleId, now) {
+  await env.DB.prepare(
+    "UPDATE couples SET last_activity_at = ? WHERE id = ? AND COALESCE(last_activity_at, 0) <= ?"
+  ).bind(now, coupleId, now - ACTIVITY_TOUCH_INTERVAL_MS).run();
+}
+
+// Eşleştirme bitirilmiş (unpaired_at dolu veya 2'den az aktif üyeli) ya da hiç eşleşmeden
+// terk edilmiş ve 60 gündür gerçek kullanım görmemiş odaları cascade ile siler.
+async function purgeInactiveEndedCouples(env, now = Date.now()) {
+  const cutoff = now - INACTIVE_RETENTION_MS;
+  const rows = await env.DB.prepare(
+    `SELECT c.id
+     FROM couples c
+     WHERE COALESCE(c.last_activity_at, c.paired_at, c.created_at) <= ?
+       AND (
+         (
+           (
+             c.unpaired_at IS NOT NULL
+             OR (SELECT COUNT(*) FROM members m WHERE m.couple_id = c.id AND m.revoked_at IS NULL) < 2
+           )
+           AND COALESCE(
+             c.unpaired_at,
+             (SELECT MAX(m.revoked_at) FROM members m WHERE m.couple_id = c.id),
+             c.last_activity_at,
+             c.paired_at,
+             c.created_at
+           ) <= ?
+         )
+         OR (
+           c.paired_at IS NULL
+           AND c.expires_at < ?
+           AND c.created_at <= ?
+         )
+       )
+     LIMIT 200`
+  ).bind(cutoff, cutoff, now, cutoff).all();
+
+  const ids = (rows.results || []).map((r) => r.id);
+  if (ids.length > 0) {
+    await env.DB.batch(
+      ids.map((id) => env.DB.prepare("DELETE FROM couples WHERE id = ?").bind(id))
+    );
+  }
+
+  await env.DB.batch([
+    env.DB.prepare("DELETE FROM join_attempts WHERE window_start <= ?")
+      .bind(now - RATE_LIMIT_WINDOW_MS),
+    env.DB.prepare(
+      "DELETE FROM rejoin_requests WHERE (status = 'PENDING' AND expires_at <= ?) OR (status <> 'PENDING' AND COALESCE(resolved_at, expires_at) <= ?)"
+    ).bind(now, now - REJOIN_HISTORY_TTL_MS)
+  ]);
+
+  return { deletedCouples: ids.length, cutoff };
 }
 
 async function checkRateLimit(env, request, now) {
@@ -328,7 +463,7 @@ async function buildCustomQuestions(env, coupleId, myToken) {
   });
 }
 
-async function buildCoupleState(env, me, dateKey) {
+async function buildCoupleState(env, me, dateKey, { isBackground = false } = {}) {
   const now = Date.now();
   const startOfTodayUtc = Date.UTC(
     new Date(now).getUTCFullYear(),
@@ -339,6 +474,12 @@ async function buildCoupleState(env, me, dateKey) {
   const couple = await env.DB.prepare("SELECT * FROM couples WHERE id = ?")
     .bind(me.couple_id)
     .first();
+
+  let effectiveLastActivity = couple.last_activity_at || couple.paired_at || couple.created_at;
+  if (!isBackground && now - (couple.last_activity_at || 0) >= ACTIVITY_TOUCH_INTERVAL_MS) {
+    await touchCoupleActivity(env, me.couple_id, now);
+    effectiveLastActivity = now;
+  }
 
   const partner = await env.DB.prepare(
     "SELECT role, display_name, city_name, lat, lng, timezone, mood, battery, updated_at, revoked_at FROM members WHERE couple_id = ? AND device_token <> ? LIMIT 1"
@@ -358,6 +499,7 @@ async function buildCoupleState(env, me, dateKey) {
 
   const todayQuestion = await buildDailyQuestionState(env, me.couple_id, me.device_token, dateKey);
   const questionHistory = await buildQuestionHistory(env, me.couple_id, me.device_token, dateKey);
+  const todayCare = await buildDailyCareState(env, me.couple_id, me.device_token, dateKey);
 
   // Faz 2 — Hafif metadata (base64 blob'ları /state içinde dönmez!)
   const doodleRow = await env.DB.prepare(
@@ -418,6 +560,8 @@ async function buildCoupleState(env, me, dateKey) {
       expiresAt: couple.expires_at,
       pairedAt: couple.paired_at,
       anniversaryAt: couple.anniversary_at,
+      unpairedAt: couple.unpaired_at || null,
+      lastActivityAt: effectiveLastActivity,
       isPaired: Boolean(couple.paired_at || partner),
       partnerConnected: Boolean(partner && (partner.revoked_at === null || partner.revoked_at === undefined))
     },
@@ -428,6 +572,7 @@ async function buildCoupleState(env, me, dateKey) {
     calendarEvents: (calendarRes.results || []).map((r) => mapCalendarEvent(r, me)),
     todayQuestion,
     questionHistory,
+    todayCare,
     latestDoodleMeta: doodleRow
       ? {
           id: doodleRow.id,
@@ -492,8 +637,8 @@ export default {
 
         await env.DB.batch([
           env.DB.prepare(
-            "INSERT INTO couples (id, pair_code, expires_at, created_at) VALUES (?, ?, ?, ?)"
-          ).bind(coupleId, pairCode, expiresAt, now),
+            "INSERT INTO couples (id, pair_code, expires_at, created_at, last_activity_at) VALUES (?, ?, ?, ?, ?)"
+          ).bind(coupleId, pairCode, expiresAt, now, now),
           env.DB.prepare(
             "INSERT INTO members (device_token, couple_id, role, display_name, city_name, lat, lng, timezone, mood, battery, updated_at) VALUES (?, ?, 'a', ?, ?, ?, ?, ?, ?, ?, ?)"
           ).bind(
@@ -605,8 +750,8 @@ export default {
               Math.round(sanitizeNumber(body.battery, 100, 0, 100)),
               now
             ),
-            env.DB.prepare("UPDATE couples SET paired_at = ?, anniversary_at = COALESCE(anniversary_at, ?) WHERE id = ?")
-              .bind(now, now, couple.id)
+            env.DB.prepare("UPDATE couples SET paired_at = ?, anniversary_at = COALESCE(anniversary_at, ?), unpaired_at = NULL, last_activity_at = ? WHERE id = ?")
+              .bind(now, now, now, couple.id)
           ]);
         } catch (_conflictErr) {
           return json({ error: "Bu kod az önce başka biri tarafından kullanıldı." }, 409);
@@ -688,10 +833,20 @@ export default {
       const me = await getMember(env, request);
       if (!me) return json({ error: "Oturum geçersiz. Kodla yeniden bağlan." }, 401);
 
+      // Arka plan nabız/widget istekleri ve ayrılma işlemi hariç gerçek kullanıcı yazma işlemlerinde aktiviteyi güncelle
+      if (
+        request.method !== "GET" &&
+        path !== "/pair/unpair" &&
+        !path.startsWith("/pair/rejoin/")
+      ) {
+        await touchCoupleActivity(env, me.couple_id, now);
+      }
+
       // 3) Ortak durum (eş + sayaçlar + günün sorusu + geçmiş)
       if (path === "/state" && request.method === "GET") {
         const dateKey = cleanDateKey(url.searchParams.get("date"));
-        return json(await buildCoupleState(env, me, dateKey));
+        const isBackground = url.searchParams.get("bg") === "1";
+        return json(await buildCoupleState(env, me, dateKey, { isBackground }));
       }
 
       // 4) Eşleşme kodunu yenile (henüz eşleşilmediyse)
@@ -720,6 +875,10 @@ export default {
         const remainingCount = remaining?.cnt || 0;
         if (remainingCount === 0) {
           await env.DB.prepare("DELETE FROM couples WHERE id = ?").bind(me.couple_id).run();
+        } else {
+          await env.DB.prepare(
+            "UPDATE couples SET unpaired_at = COALESCE(unpaired_at, ?), last_activity_at = COALESCE(last_activity_at, ?) WHERE id = ?"
+          ).bind(now, now, me.couple_id).run();
         }
         return json({ ok: true, roomPreserved: remainingCount > 0 });
       }
@@ -742,7 +901,7 @@ export default {
 
         const targetRole = me.role === "a" ? "b" : "a";
         const oldMember = await env.DB.prepare(
-          "SELECT device_token FROM members WHERE couple_id = ? AND role = ?"
+          "SELECT device_token, avatar_base64 FROM members WHERE couple_id = ? AND role = ?"
         ).bind(me.couple_id, targetRole).first();
         const newToken = makeToken();
 
@@ -750,7 +909,7 @@ export default {
           env.DB.prepare("DELETE FROM members WHERE couple_id = ? AND role = ?")
             .bind(me.couple_id, targetRole),
           env.DB.prepare(
-            "INSERT INTO members (device_token, couple_id, role, display_name, city_name, lat, lng, timezone, mood, battery, updated_at, revoked_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)"
+            "INSERT INTO members (device_token, couple_id, role, display_name, city_name, lat, lng, timezone, mood, battery, avatar_base64, updated_at, revoked_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)"
           ).bind(
             newToken,
             me.couple_id,
@@ -762,6 +921,7 @@ export default {
             req.timezone,
             req.mood,
             req.battery,
+            oldMember?.avatar_base64 || null,
             now
           )
         ];
@@ -785,6 +945,8 @@ export default {
               .bind(newToken, me.couple_id, oldToken),
             env.DB.prepare("UPDATE calendar_events SET device_token = ? WHERE couple_id = ? AND device_token = ?")
               .bind(newToken, me.couple_id, oldToken),
+            env.DB.prepare("UPDATE daily_care_logs SET device_token = ? WHERE couple_id = ? AND device_token = ?")
+              .bind(newToken, me.couple_id, oldToken),
             env.DB.prepare("UPDATE countdowns SET created_by = ? WHERE couple_id = ? AND created_by = ?")
               .bind(newToken, me.couple_id, oldToken),
             env.DB.prepare("UPDATE favorites SET favorited_by = ? WHERE couple_id = ? AND favorited_by = ?")
@@ -799,7 +961,10 @@ export default {
         statements.push(
           env.DB.prepare(
             "UPDATE rejoin_requests SET status = 'APPROVED', assigned_device_token = ?, resolved_at = ? WHERE id = ?"
-          ).bind(newToken, now, req.id)
+          ).bind(newToken, now, req.id),
+          env.DB.prepare(
+            "UPDATE couples SET unpaired_at = NULL, last_activity_at = ? WHERE id = ?"
+          ).bind(now, me.couple_id)
         );
 
         await env.DB.batch(statements);
@@ -816,12 +981,19 @@ export default {
         return json({ ok: true });
       }
 
-      // 6) Profil / şehir / ruh hali güncelle
+      // 6) Profil / şehir / ruh hali / isteğe bağlı profil fotoğrafı güncelle
       if (path === "/profile" && request.method === "POST") {
         const body = await request.json();
         const name = String(body.displayName || me.display_name).trim().slice(0, 40) || me.display_name;
+        const hasAvatarField = Object.prototype.hasOwnProperty.call(body, "avatarBase64");
+        let nextAvatar = me.avatar_base64 || null;
+        if (hasAvatarField) {
+          const parsedAvatar = sanitizeAvatarBase64(body.avatarBase64);
+          if (!parsedAvatar.ok) return json({ error: parsedAvatar.error }, 400);
+          nextAvatar = parsedAvatar.value;
+        }
         await env.DB.prepare(
-          "UPDATE members SET display_name = ?, city_name = ?, lat = ?, lng = ?, timezone = ?, mood = ?, battery = ?, updated_at = ? WHERE device_token = ?"
+          "UPDATE members SET display_name = ?, city_name = ?, lat = ?, lng = ?, timezone = ?, mood = ?, battery = ?, avatar_base64 = ?, updated_at = ? WHERE device_token = ?"
         ).bind(
           name,
           String(body.cityName || me.city_name).slice(0, 50),
@@ -830,6 +1002,7 @@ export default {
           String(body.timezone || me.timezone).slice(0, 50),
           sanitizeMood(body.mood || me.mood),
           Math.round(sanitizeNumber(body.battery, me.battery, 0, 100)),
+          nextAvatar,
           now,
           me.device_token
         ).run();
@@ -1495,9 +1668,51 @@ export default {
         return json({ ok: true });
       }
 
+      // 27) Günlük yemek (öğün) ve su takibi kaydet (çift başına en güncel 30 günlük satır tutulur)
+      if (path === "/care" && request.method === "POST") {
+        const body = await request.json().catch(() => ({}));
+        const dateKey = cleanDateKey(body.dateKey);
+        const breakfastAt = sanitizeOptionalEpoch(body.breakfastAt);
+        const lunchAt = sanitizeOptionalEpoch(body.lunchAt);
+        const dinnerAt = sanitizeOptionalEpoch(body.dinnerAt);
+        const legacySnackAt = sanitizeOptionalEpoch(body.snackAt);
+        const snackTimes = Array.isArray(body.snackTimes)
+          ? sanitizeTimeList(body.snackTimes)
+          : (legacySnackAt ? [legacySnackAt] : []);
+        const snackAt = snackTimes.length > 0 ? snackTimes[snackTimes.length - 1] : null;
+        const waterTimes = sanitizeTimeList(body.waterTimes);
+
+        await env.DB.batch([
+          env.DB.prepare(
+            "INSERT INTO daily_care_logs (couple_id, date_key, device_token, breakfast_at, lunch_at, dinner_at, snack_at, snack_times_json, water_times_json, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(couple_id, date_key, device_token) DO UPDATE SET breakfast_at = excluded.breakfast_at, lunch_at = excluded.lunch_at, dinner_at = excluded.dinner_at, snack_at = excluded.snack_at, snack_times_json = excluded.snack_times_json, water_times_json = excluded.water_times_json, updated_at = excluded.updated_at"
+          ).bind(
+            me.couple_id,
+            dateKey,
+            me.device_token,
+            breakfastAt,
+            lunchAt,
+            dinnerAt,
+            snackAt,
+            JSON.stringify(snackTimes),
+            JSON.stringify(waterTimes),
+            now
+          ),
+          env.DB.prepare(
+            "DELETE FROM daily_care_logs WHERE couple_id = ? AND rowid NOT IN (SELECT rowid FROM daily_care_logs WHERE couple_id = ? ORDER BY date_key DESC, updated_at DESC LIMIT 30)"
+          ).bind(me.couple_id, me.couple_id)
+        ]);
+
+        const todayCare = await buildDailyCareState(env, me.couple_id, me.device_token, dateKey);
+        return json({ ok: true, todayCare });
+      }
+
       return json({ error: "Uç nokta bulunamadı." }, 404);
     } catch (err) {
       return json({ error: "Sunucu hatası", detail: String(err?.message || err) }, 500);
     }
+  },
+
+  async scheduled(_controller, env, ctx) {
+    ctx.waitUntil(purgeInactiveEndedCouples(env, Date.now()));
   }
 };

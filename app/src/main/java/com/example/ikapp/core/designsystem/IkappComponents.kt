@@ -11,6 +11,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -58,10 +59,12 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
@@ -73,6 +76,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.ikapp.core.util.MediaHelper
 import com.example.ikapp.ui.theme.AccentBlush
 import com.example.ikapp.ui.theme.AccentLavender
 import com.example.ikapp.ui.theme.BackgroundBottom
@@ -689,6 +693,52 @@ fun SettingsCircleButton(
                 contentDescription = "Ayarlar",
                 tint = if (isSelected) Color.White else accentColor,
                 modifier = Modifier.size(20.dp)
+            )
+        }
+    }
+}
+
+@Composable
+fun ProfileAvatarCircle(
+    displayName: String,
+    avatarBase64: String?,
+    size: Dp,
+    accentColor: Color = PrimaryCoral,
+    softColor: Color = PrimaryCoralSoft,
+    borderColor: Color? = Color.White,
+    borderWidth: Dp = 2.dp,
+    modifier: Modifier = Modifier
+) {
+    val bitmap = remember(avatarBase64) {
+        avatarBase64?.let(MediaHelper::decodeBase64ToBitmap)
+    }
+    val borderModifier = if (borderColor != null && borderWidth > 0.dp) {
+        Modifier.border(borderWidth, borderColor, CircleShape)
+    } else {
+        Modifier
+    }
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(CircleShape)
+            .then(borderModifier)
+            .background(softColor),
+        contentAlignment = Alignment.Center
+    ) {
+        if (bitmap != null) {
+            Image(
+                bitmap = bitmap.asImageBitmap(),
+                contentDescription = displayName,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            Text(
+                text = displayName.trim().take(1).uppercase().ifEmpty { "?" },
+                style = MaterialTheme.typography.headlineMedium.copy(
+                    color = accentColor,
+                    fontSize = (size.value * 0.42f).sp
+                )
             )
         }
     }

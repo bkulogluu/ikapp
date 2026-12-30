@@ -1,6 +1,7 @@
 package com.example.ikapp.core.data
 
 import com.example.ikapp.core.model.DailyPhotoItem
+import com.example.ikapp.core.model.DoodleItem
 import com.example.ikapp.core.model.HomeCustomization
 import com.example.ikapp.core.model.HomeSectionType
 import com.example.ikapp.core.model.HomeThemePreset
@@ -248,6 +249,10 @@ object HomeCustomizationPolicy {
             append("hidden=").append(hiddenStr).append('\n')
             append("theme=").append(config.themePreset.name).append('\n')
             append("compact=").append(config.compactMode).append('\n')
+            append("bento=").append(config.bentoLayout).append('\n')
+            append("avatars=").append(config.showProfileAvatars).append('\n')
+            append("mergeMoments=").append(config.mergeRecentMoments).append('\n')
+            append("heroStatus=").append(config.showStatusPillsInHero).append('\n')
             append("motto=").append(mottoClean)
         }
     }
@@ -261,38 +266,134 @@ object HomeCustomizationPolicy {
                 map[line.substring(0, eq)] = line.substring(eq + 1)
             }
         }
+        val rawOrderNames = map["order"]?.split(',')?.filter { it.isNotBlank() }?.toSet()
         val order = map["order"]
             ?.split(',')
             ?.mapNotNull { name -> HomeSectionType.entries.firstOrNull { it.name == name } }
             ?.takeIf { it.isNotEmpty() }
             ?: HomeSectionType.entries
 
-        val hidden = map["hidden"]
-            ?.split(',')
-            ?.mapNotNull { name -> HomeSectionType.entries.firstOrNull { it.name == name } }
-            ?.toSet()
-            ?: emptySet()
+        val parsedHidden = if (map.containsKey("hidden")) {
+            map["hidden"]
+                ?.split(',')
+                ?.mapNotNull { name -> HomeSectionType.entries.firstOrNull { it.name == name } }
+                ?.toMutableSet()
+                ?: mutableSetOf()
+        } else {
+            HomeCustomization.DEFAULT_HIDDEN_SECTIONS.toMutableSet()
+        }
+        if (rawOrderNames != null && !rawOrderNames.contains(HomeSectionType.MINI_CALENDAR.name)) {
+            parsedHidden.add(HomeSectionType.MINI_CALENDAR)
+        }
 
         val theme = map["theme"]
             ?.let { name -> HomeThemePreset.entries.firstOrNull { it.name == name } }
             ?: HomeThemePreset.ROMANTIC_CORAL
 
         val compact = map["compact"] == "true"
+        val bento = map["bento"]?.let { it != "false" } ?: true
+        val avatars = map["avatars"]?.let { it != "false" } ?: true
+        val mergeMoments = map["mergeMoments"]?.let { it != "false" } ?: true
+        val heroStatus = map["heroStatus"]?.let { it != "false" } ?: true
         val motto = sanitizeMotto(map["motto"].orEmpty())
 
         val candidate = HomeCustomization(
             sectionOrder = order,
-            hiddenSections = hidden,
+            hiddenSections = parsedHidden,
             themePreset = theme,
             customMotto = motto,
-            compactMode = compact
+            compactMode = compact,
+            bentoLayout = bento,
+            showProfileAvatars = avatars,
+            mergeRecentMoments = mergeMoments,
+            showStatusPillsInHero = heroStatus
         )
         // Bozuk/tüm bölümleri gizli kayıt geldiyse ilk bölümü tekrar aç
         return if (candidate.hiddenSections.size >= HomeSectionType.entries.size) {
-            candidate.copy(hiddenSections = emptySet())
+            candidate.copy(hiddenSections = HomeCustomization.DEFAULT_HIDDEN_SECTIONS)
         } else {
             candidate
         }
+    }
+}
+
+sealed interface HomeLayoutBlock {
+    data class Single(val section: HomeSectionType) : HomeLayoutBlock
+    data class TwoColumnRow(val left: HomeSectionType, val right: HomeSectionType) : HomeLayoutBlock
+    data class MergedMomentsShowcase(val defaultTab: HomeSectionType) : HomeLayoutBlock
+}
+
+object HomeBentoLayoutPolicy {
+    fun buildBlocks(
+        customization: HomeCustomization,
+        allowMultiColumn: Boolean = true
+    ): List<HomeLayoutBlock> {
+        val visible = customization.visibleSections
+        val visibleSet = visible.toSet()
+        val useBento = customization.bentoLayout
+        val canPair = useBento && allowMultiColumn
+        val consumed = mutableSetOf<HomeSectionType>()
+        val result = mutableListOf<HomeLayoutBlock>()
+
+        for (section in visible) {
+            if (consumed.contains(section)) continue
+            when {
+                canPair && (section == HomeSectionType.SECRET_TOUCH || section == HomeSectionType.MEAL_WATER) -> {
+                    val partner = if (section == HomeSectionType.SECRET_TOUCH) {
+                        HomeSectionType.MEAL_WATER
+                    } else {
+                        HomeSectionType.SECRET_TOUCH
+                    }
+                    if (visibleSet.contains(partner) && !consumed.contains(partner)) {
+                        consumed.add(section)
+                        consumed.add(partner)
+                        result.add(HomeLayoutBlock.TwoColumnRow(left = section, right = partner))
+                    } else {
+                        consumed.add(section)
+                        result.add(HomeLayoutBlock.Single(section))
+                    }
+                }
+
+                canPair && (section == HomeSectionType.COUNTDOWN || section == HomeSectionType.DAILY_QUESTION) -> {
+                    val partner = if (section == HomeSectionType.COUNTDOWN) {
+                        HomeSectionType.DAILY_QUESTION
+                    } else {
+                        HomeSectionType.COUNTDOWN
+                    }
+                    if (visibleSet.contains(partner) && !consumed.contains(partner)) {
+                        consumed.add(section)
+                        consumed.add(partner)
+                        result.add(HomeLayoutBlock.TwoColumnRow(left = section, right = partner))
+                    } else {
+                        consumed.add(section)
+                        result.add(HomeLayoutBlock.Single(section))
+                    }
+                }
+
+                useBento && customization.mergeRecentMoments &&
+                    (section == HomeSectionType.LATEST_DOODLE || section == HomeSectionType.DAILY_PHOTO) -> {
+                    val partner = if (section == HomeSectionType.LATEST_DOODLE) {
+                        HomeSectionType.DAILY_PHOTO
+                    } else {
+                        HomeSectionType.LATEST_DOODLE
+                    }
+                    if (visibleSet.contains(partner) && !consumed.contains(partner)) {
+                        consumed.add(section)
+                        consumed.add(partner)
+                        result.add(HomeLayoutBlock.MergedMomentsShowcase(defaultTab = section))
+                    } else {
+                        consumed.add(section)
+                        result.add(HomeLayoutBlock.Single(section))
+                    }
+                }
+
+                else -> {
+                    consumed.add(section)
+                    result.add(HomeLayoutBlock.Single(section))
+                }
+            }
+        }
+        return result
     }
 }
 
@@ -304,6 +405,20 @@ object HomePhotoShowcasePolicy {
     fun selectCoupleShowcasePhotos(photos: List<DailyPhotoItem>): List<DailyPhotoItem> {
         if (photos.isEmpty()) return emptyList()
         val sorted = photos.sortedByDescending { it.createdAtMillis }
+        val latestPartner = sorted.firstOrNull { !it.isMine }
+        val latestMine = sorted.firstOrNull { it.isMine }
+        return listOfNotNull(latestPartner, latestMine).sortedByDescending { it.createdAtMillis }
+    }
+}
+
+/**
+ * "Biz" ekranındaki kaydırılabilir çizim kartı için hem kullanıcının hem eşinin
+ * en güncel çizimini en yeniden eskiye sıralar.
+ */
+object HomeDoodleShowcasePolicy {
+    fun selectCoupleShowcaseDoodles(doodles: List<DoodleItem>): List<DoodleItem> {
+        if (doodles.isEmpty()) return emptyList()
+        val sorted = doodles.sortedByDescending { it.createdAtMillis }
         val latestPartner = sorted.firstOrNull { !it.isMine }
         val latestMine = sorted.firstOrNull { it.isMine }
         return listOfNotNull(latestPartner, latestMine).sortedByDescending { it.createdAtMillis }

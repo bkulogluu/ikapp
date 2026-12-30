@@ -371,6 +371,7 @@ private fun IkappRoot(
                                 onUpdateProfile = { name, city, mood ->
                                     scope.launch { repository.updateProfile(name, city, mood) }
                                 },
+                                onUpdateProfilePhoto = repository::updateProfilePhoto,
                                 onUpdatePartnerCity = repository::updatePartnerCityForPreview,
                                 onOpenPinSetup = { showPinSetup = true },
                                 onDisableLock = repository::disableLock,
@@ -398,6 +399,7 @@ private fun IkappRoot(
                                 primaryEvent = primaryEvent,
                                 todayQuestion = state.todayQuestion,
                                 latestDoodle = state.latestDoodle,
+                                doodles = state.doodles,
                                 dailyPhotos = state.dailyPhotos,
                                 latestNudge = state.latestNudge,
                                 todayNudgeCount = state.todayNudgeCount,
@@ -405,6 +407,13 @@ private fun IkappRoot(
                                 nudgeCooldownSeconds = state.nudgeCooldownSeconds,
                                 incomingNudgeEvent = state.incomingNudgeEvent,
                                 partnerTouchHolding = state.partnerTouchHolding,
+                                todayCare = state.todayCare,
+                                onToggleMeal = repository::toggleMealLogged,
+                                onAddSnack = repository::addSnackIntake,
+                                onRemoveLastSnack = repository::removeLastSnackIntake,
+                                onAddWater = repository::addWaterIntake,
+                                onRemoveLastWater = repository::removeLastWaterIntake,
+                                onSimulatePartnerCare = repository::simulatePartnerCare,
                                 homeCustomization = state.homeCustomization,
                                 onUpdateHomeCustomization = repository::updateHomeCustomization,
                                 onResetHomeCustomization = repository::resetHomeCustomization,
@@ -423,6 +432,10 @@ private fun IkappRoot(
                                     momentsSubTab = sub
                                     activeTab = MainTab.MOMENTS
                                 },
+                                calendarEvents = state.calendarEvents,
+                                countdownEvents = state.countdownEvents,
+                                calendarCustomization = state.calendarCustomization,
+                                onOpenCalendar = { activeTab = MainTab.CALENDAR },
                                 onOpenSettings = { showSettings = true }
                             )
 

@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -74,6 +75,9 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
+import com.example.ikapp.core.data.HomeBentoLayoutPolicy
+import com.example.ikapp.core.data.HomeDoodleShowcasePolicy
+import com.example.ikapp.core.data.HomeLayoutBlock
 import com.example.ikapp.core.data.HomePhotoShowcasePolicy
 import com.example.ikapp.core.data.NudgeCooldownPolicy
 import com.example.ikapp.core.data.RepoResult
@@ -83,14 +87,19 @@ import com.example.ikapp.core.designsystem.GlassCard
 import com.example.ikapp.core.designsystem.IkappIcons
 import com.example.ikapp.core.designsystem.LocalFoldableMetrics
 import com.example.ikapp.core.designsystem.PillTextField
+import com.example.ikapp.core.designsystem.ProfileAvatarCircle
 import com.example.ikapp.core.designsystem.SettingsCircleButton
+import com.example.ikapp.core.model.CalendarCustomization
+import com.example.ikapp.core.model.CalendarEventItem
 import com.example.ikapp.core.model.CountdownEvent
 import com.example.ikapp.core.model.CoupleInfo
+import com.example.ikapp.core.model.DailyCareState
 import com.example.ikapp.core.model.DailyPhotoItem
 import com.example.ikapp.core.model.DailyQuestionState
 import com.example.ikapp.core.model.DoodleItem
 import com.example.ikapp.core.model.HomeCustomization
 import com.example.ikapp.core.model.HomeSectionType
+import com.example.ikapp.core.model.MealSlot
 import com.example.ikapp.core.model.NudgeItem
 import com.example.ikapp.core.model.TouchSyncState
 import com.example.ikapp.core.model.UserProfile
@@ -128,6 +137,13 @@ fun HomeScreen(
     nudgeCooldownSeconds: Int,
     incomingNudgeEvent: NudgeItem?,
     partnerTouchHolding: Boolean,
+    todayCare: DailyCareState?,
+    onToggleMeal: suspend (MealSlot) -> RepoResult<Unit>,
+    onAddSnack: suspend () -> RepoResult<Unit>,
+    onRemoveLastSnack: suspend () -> RepoResult<Unit>,
+    onAddWater: suspend () -> RepoResult<Unit>,
+    onRemoveLastWater: suspend () -> RepoResult<Unit>,
+    onSimulatePartnerCare: () -> Unit,
     homeCustomization: HomeCustomization,
     onUpdateHomeCustomization: (HomeCustomization) -> Unit,
     onResetHomeCustomization: () -> Unit,
@@ -144,8 +160,16 @@ fun HomeScreen(
     onOpenDailyQuestion: () -> Unit,
     onOpenMoments: (MomentsSubTab) -> Unit,
     onOpenSettings: () -> Unit,
+    calendarEvents: List<CalendarEventItem> = emptyList(),
+    countdownEvents: List<CountdownEvent> = emptyList(),
+    calendarCustomization: CalendarCustomization = CalendarCustomization(),
+    onOpenCalendar: () -> Unit = {},
+    doodles: List<DoodleItem> = listOfNotNull(latestDoodle),
     modifier: Modifier = Modifier
 ) {
+    val effectiveDoodles = remember(doodles, latestDoodle) {
+        if (doodles.isNotEmpty()) doodles else listOfNotNull(latestDoodle)
+    }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -154,12 +178,20 @@ fun HomeScreen(
     var nudgeStatus by remember { mutableStateOf<String?>(null) }
     var nudgeIsError by remember { mutableStateOf(false) }
     var showTouchPad by remember { mutableStateOf(false) }
+    var showMealWater by remember { mutableStateOf(false) }
     var showCustomizeDialog by remember { mutableStateOf(false) }
     var touchRevealOrigin by remember { mutableStateOf<Offset?>(null) }
+    var mealWaterRevealOrigin by remember { mutableStateOf<Offset?>(null) }
     val sharedTouchState = rememberTouchPadSharedState(partnerTouchHolding)
     var hideBgBanner by remember { mutableStateOf(false) }
 
     val foldable = LocalFoldableMetrics.current
+    val layoutBlocks = remember(homeCustomization, foldable.isCoverScreen) {
+        HomeBentoLayoutPolicy.buildBlocks(
+            customization = homeCustomization,
+            allowMultiColumn = !foldable.isCoverScreen
+        )
+    }
     val effectiveCompact = homeCustomization.compactMode || foldable.isCoverScreen || foldable.isCompactHeight
     val themeAccent = Color(homeCustomization.themePreset.accentHex)
     val themeSoft = Color(homeCustomization.themePreset.softHex)
@@ -490,95 +522,215 @@ fun HomeScreen(
             }
         }
 
-        // Kullanıcının özelleştirdiği sıraya ve görünürlüğe göre "Biz" kartları
-        homeCustomization.visibleSections.forEach { section ->
-            when (section) {
-                HomeSectionType.DISTANCE_HERO -> {
-                    // Mesafe & Çift Durumu Hero Kartı
-                    GlassCard(
-                        cornerRadius = 30.dp,
-                        contentPadding = cardPadding,
-                        modifier = Modifier.fillMaxWidth()
+        // Kullanıcının özelleştirdiği sıraya, Bento moduna ve görünürlüğe göre "Biz" blokları
+        layoutBlocks.forEach { block ->
+            when (block) {
+                is HomeLayoutBlock.TwoColumnRow -> {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(sectionSpacing)
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(16.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(
-                                        when {
-                                            foldable.isCoverScreen -> 56.dp
-                                            effectiveCompact -> 68.dp
-                                            else -> 80.dp
-                                        }
-                                    )
-                                    .clip(CircleShape)
-                                    .border(3.dp, Color.White, CircleShape)
-                            ) {
-                                CoupleAvatarIllustration()
-                            }
-                            Column(modifier = Modifier.weight(1f)) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = IkappIcons.Location,
-                                        contentDescription = null,
-                                        tint = themeAccent,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Text(
-                                        text = "${user.city.name} ↔ ${couple.partnerCity.name}",
-                                        style = MaterialTheme.typography.labelMedium.copy(color = InkSecondary),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                        listOf(block.left, block.right).forEach { tileSection ->
+                            when (tileSection) {
+                                HomeSectionType.SECRET_TOUCH -> {
+                                    TouchTogetherHomeCard(
+                                        myName = user.displayName,
+                                        partnerName = couple.partnerName,
+                                        isRemoteMode = isRemoteMode,
+                                        initialPartnerHolding = partnerTouchHolding,
+                                        isActive = !showTouchPad,
+                                        onSyncTouch = onSyncTouch,
+                                        onPollTouch = onPollTouch,
+                                        onExpand = { origin ->
+                                            touchRevealOrigin = origin
+                                            showTouchPad = true
+                                        },
+                                        sharedState = sharedTouchState,
+                                        bentoTile = true,
+                                        modifier = Modifier.weight(1f)
                                     )
                                 }
-                                Spacer(Modifier.height(4.dp))
-                                Text(
-                                    text = IkappFormatters.formatDistanceKm(distanceKm),
-                                    style = MaterialTheme.typography.displaySmall.copy(
-                                        fontSize = when {
-                                            foldable.isCoverScreen -> 24.sp
-                                            effectiveCompact -> 27.sp
-                                            else -> 31.sp
-                                        }
+
+                                HomeSectionType.MEAL_WATER -> {
+                                    MealWaterHomeCard(
+                                        myName = user.displayName,
+                                        partnerName = couple.partnerName,
+                                        todayCare = todayCare,
+                                        onExpand = { origin ->
+                                            mealWaterRevealOrigin = origin
+                                            showMealWater = true
+                                        },
+                                        bentoTile = true,
+                                        modifier = Modifier.weight(1f)
                                     )
-                                )
-                                Spacer(Modifier.height(2.dp))
-                                Text(
-                                    text = "${couple.partnerName} için yerel saat: $partnerLocalTime",
-                                    style = MaterialTheme.typography.bodyMedium
-                                )
+                                }
+
+                                HomeSectionType.COUNTDOWN -> {
+                                    BentoCountdownTile(
+                                        primaryEvent = primaryEvent,
+                                        nowMillis = nowMillis,
+                                        themeGradStart = themeGradStart,
+                                        themeGradEnd = themeGradEnd,
+                                        onOpenCountdown = onOpenCountdown,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+
+                                HomeSectionType.DAILY_QUESTION -> {
+                                    BentoDailyQuestionTile(
+                                        todayQuestion = todayQuestion,
+                                        partnerName = couple.partnerName,
+                                        accentColor = themeAccent,
+                                        onOpenDailyQuestion = onOpenDailyQuestion,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+
+                                else -> Unit
                             }
-                        }
-
-                        Spacer(Modifier.height(if (effectiveCompact) 10.dp else 14.dp))
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            StatusMiniPill(
-                                emoji = couple.partnerMood.emoji,
-                                label = couple.partnerName,
-                                value = couple.partnerMood.label,
-                                bg = themeSoft,
-                                modifier = Modifier.weight(1f)
-                            )
-                            StatusMiniPill(
-                                emoji = user.mood.emoji,
-                                label = "Şarj & Hal",
-                                value = "${couple.partnerName} %${couple.partnerBattery}",
-                                bg = AccentMint,
-                                modifier = Modifier.weight(1f)
-                            )
                         }
                     }
                 }
+
+                is HomeLayoutBlock.MergedMomentsShowcase -> {
+                    HomeMergedMomentsCard(
+                        defaultTab = block.defaultTab,
+                        doodles = effectiveDoodles,
+                        dailyPhotos = dailyPhotos,
+                        partnerName = couple.partnerName,
+                        cardPadding = cardPadding,
+                        accentColor = themeAccent,
+                        softColor = themeSoft,
+                        onOpenMoments = onOpenMoments,
+                        onToggleDoodleFavorite = { doodleId ->
+                            scope.launch { onToggleDoodleFavorite(doodleId) }
+                        },
+                        onTogglePhotoFavorite = { photoId ->
+                            scope.launch { onTogglePhotoFavorite(photoId) }
+                        }
+                    )
+                }
+
+                is HomeLayoutBlock.Single -> when (block.section) {
+                    HomeSectionType.DISTANCE_HERO -> {
+                        // Mesafe & Çift Durumu Hero Kartı
+                        GlassCard(
+                            cornerRadius = 30.dp,
+                            contentPadding = cardPadding,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(16.dp)
+                            ) {
+                                val heroAvatarSize = when {
+                                    foldable.isCoverScreen -> 56.dp
+                                    effectiveCompact -> 68.dp
+                                    else -> 80.dp
+                                }
+                                if (homeCustomization.showProfileAvatars &&
+                                    (user.avatarBase64 != null || couple.partnerAvatarBase64 != null)
+                                ) {
+                                    val circleSize = heroAvatarSize * 0.64f
+                                    val overlapOffset = heroAvatarSize * 0.36f
+                                    Box(
+                                        modifier = Modifier
+                                            .width(circleSize + overlapOffset)
+                                            .height(circleSize),
+                                        contentAlignment = Alignment.CenterStart
+                                    ) {
+                                        ProfileAvatarCircle(
+                                            displayName = user.displayName,
+                                            avatarBase64 = user.avatarBase64,
+                                            size = circleSize,
+                                            accentColor = themeAccent,
+                                            softColor = themeSoft,
+                                            borderColor = Color.White,
+                                            borderWidth = 2.5.dp
+                                        )
+                                        ProfileAvatarCircle(
+                                            displayName = couple.partnerName,
+                                            avatarBase64 = couple.partnerAvatarBase64,
+                                            size = circleSize,
+                                            accentColor = themeAccent,
+                                            softColor = themeSoft,
+                                            borderColor = Color.White,
+                                            borderWidth = 2.5.dp,
+                                            modifier = Modifier.offset(x = overlapOffset)
+                                        )
+                                    }
+                                } else {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(heroAvatarSize)
+                                            .clip(CircleShape)
+                                            .border(3.dp, Color.White, CircleShape)
+                                    ) {
+                                        CoupleAvatarIllustration()
+                                    }
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = IkappIcons.Location,
+                                            contentDescription = null,
+                                            tint = themeAccent,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Text(
+                                            text = "${user.city.name} ↔ ${couple.partnerCity.name}",
+                                            style = MaterialTheme.typography.labelMedium.copy(color = InkSecondary),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(
+                                        text = IkappFormatters.formatDistanceKm(distanceKm),
+                                        style = MaterialTheme.typography.displaySmall.copy(
+                                            fontSize = when {
+                                                foldable.isCoverScreen -> 24.sp
+                                                effectiveCompact -> 27.sp
+                                                else -> 31.sp
+                                            }
+                                        )
+                                    )
+                                    Spacer(Modifier.height(2.dp))
+                                    Text(
+                                        text = "${couple.partnerName} için yerel saat: $partnerLocalTime",
+                                        style = MaterialTheme.typography.bodyMedium
+                                    )
+                                }
+                            }
+
+                            if (homeCustomization.showStatusPillsInHero) {
+                                Spacer(Modifier.height(if (effectiveCompact) 10.dp else 14.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    StatusMiniPill(
+                                        emoji = couple.partnerMood.emoji,
+                                        label = couple.partnerName,
+                                        value = couple.partnerMood.label,
+                                        bg = themeSoft,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    StatusMiniPill(
+                                        emoji = user.mood.emoji,
+                                        label = "Şarj & Hal",
+                                        value = "${couple.partnerName} %${couple.partnerBattery}",
+                                        bg = AccentMint,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                            }
+                        }
+                    }
 
                 HomeSectionType.NUDGE -> {
                     // Faz 2 — "Seni Özledim" / Düşünüyorum Butonu Kartı
@@ -803,6 +955,19 @@ fun HomeScreen(
                     )
                 }
 
+                HomeSectionType.MEAL_WATER -> {
+                    // Yemek & Su — Gizli Dokunuş ile birebir aynı büyütülebilir tılsım
+                    MealWaterHomeCard(
+                        myName = user.displayName,
+                        partnerName = couple.partnerName,
+                        todayCare = todayCare,
+                        onExpand = { origin ->
+                            mealWaterRevealOrigin = origin
+                            showMealWater = true
+                        }
+                    )
+                }
+
                 HomeSectionType.COUNTDOWN -> {
                     // Birincil Akıllı Geri Sayım Kartı
                     GlassCard(
@@ -929,7 +1094,7 @@ fun HomeScreen(
 
                 HomeSectionType.LATEST_DOODLE -> {
                     HomeDoodleShowcaseCard(
-                        latestDoodle = latestDoodle,
+                        doodles = effectiveDoodles,
                         partnerName = couple.partnerName,
                         compactMode = effectiveCompact,
                         cardPadding = cardPadding,
@@ -954,6 +1119,20 @@ fun HomeScreen(
                         onToggleFavorite = { photoId ->
                             scope.launch { onTogglePhotoFavorite(photoId) }
                         }
+                    )
+                }
+
+                HomeSectionType.MINI_CALENDAR -> {
+                    HomeMiniCalendarCard(
+                        myName = user.displayName,
+                        partnerName = couple.partnerName,
+                        calendarEvents = calendarEvents,
+                        countdownEvents = countdownEvents,
+                        calendarCustomization = calendarCustomization,
+                        compactMode = effectiveCompact,
+                        themeAccent = themeAccent,
+                        themeSoft = themeSoft,
+                        onOpenCalendar = onOpenCalendar
                     )
                 }
 
@@ -991,6 +1170,7 @@ fun HomeScreen(
                             modifier = Modifier.weight(1f)
                         )
                     }
+                }
                 }
             }
         }
@@ -1051,6 +1231,23 @@ fun HomeScreen(
             onDismiss = { showTouchPad = false },
             revealOrigin = touchRevealOrigin,
             sharedState = sharedTouchState
+        )
+    }
+
+    if (showMealWater) {
+        MealWaterDialog(
+            myName = user.displayName,
+            partnerName = couple.partnerName,
+            isRemoteMode = isRemoteMode,
+            todayCare = todayCare,
+            onToggleMeal = onToggleMeal,
+            onAddSnack = onAddSnack,
+            onRemoveLastSnack = onRemoveLastSnack,
+            onAddWater = onAddWater,
+            onRemoveLastWater = onRemoveLastWater,
+            onSimulatePartnerCare = onSimulatePartnerCare,
+            onDismiss = { showMealWater = false },
+            revealOrigin = mealWaterRevealOrigin
         )
     }
 }
@@ -1163,9 +1360,14 @@ private fun QuickActionCard(
     }
 }
 
+private sealed interface HomeDoodleSlide {
+    data class Doodle(val item: DoodleItem) : HomeDoodleSlide
+    data class Missing(val isMine: Boolean, val partnerName: String) : HomeDoodleSlide
+}
+
 @Composable
 private fun HomeDoodleShowcaseCard(
-    latestDoodle: DoodleItem?,
+    doodles: List<DoodleItem>,
     partnerName: String,
     compactMode: Boolean,
     cardPadding: PaddingValues,
@@ -1174,10 +1376,24 @@ private fun HomeDoodleShowcaseCard(
     onOpenDoodle: () -> Unit,
     onToggleFavorite: (String) -> Unit
 ) {
-    val bmp = remember(latestDoodle?.id, latestDoodle?.createdAtMillis) {
-        latestDoodle?.let { MediaHelper.decodeBase64ToBitmap(it.imageBase64) }
+    val showcaseDoodles = remember(doodles) {
+        HomeDoodleShowcasePolicy.selectCoupleShowcaseDoodles(doodles)
+    }
+    val slides = remember(showcaseDoodles, partnerName) {
+        when {
+            showcaseDoodles.isEmpty() -> emptyList()
+            showcaseDoodles.size >= 2 -> showcaseDoodles.map { HomeDoodleSlide.Doodle(it) }
+            else -> {
+                val only = showcaseDoodles.first()
+                listOf(
+                    HomeDoodleSlide.Doodle(only),
+                    HomeDoodleSlide.Missing(isMine = !only.isMine, partnerName = partnerName)
+                )
+            }
+        }
     }
     val timeFormatter = remember { SimpleDateFormat("dd MMM • HH:mm", Locale.forLanguageTag("tr-TR")) }
+    val frameRatio = if (compactMode) 16f / 10f else 4f / 3f
 
     GlassCard(
         cornerRadius = 28.dp,
@@ -1185,87 +1401,28 @@ private fun HomeDoodleShowcaseCard(
         onClick = onOpenDoodle,
         modifier = Modifier.fillMaxWidth()
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
+        if (slides.isEmpty()) {
             Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 CategoryChipBadge(
-                    label = when {
-                        latestDoodle == null -> "Son Çizim"
-                        latestDoodle.isMine -> "Senin Çizimin"
-                        else -> "${latestDoodle.senderName} çizdi"
-                    },
+                    label = "Son Çizim",
                     backgroundColor = softColor,
                     contentColor = accentColor
                 )
-                if (latestDoodle != null) {
-                    Text(
-                        text = timeFormatter.format(Date(latestDoodle.createdAtMillis)),
-                        style = MaterialTheme.typography.labelSmall.copy(color = InkSecondary)
-                    )
-                }
-            }
-            Text(
-                text = "Çiz →",
-                style = MaterialTheme.typography.labelMedium.copy(
-                    color = accentColor,
-                    fontWeight = FontWeight.Bold
-                )
-            )
-        }
-
-        Spacer(Modifier.height(if (compactMode) 8.dp else 10.dp))
-
-        if (bmp != null && latestDoodle != null) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(if (compactMode) 16f / 10f else 4f / 3f)
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(Color(MediaHelper.DOODLE_BG_COLOR))
-                    .border(1.dp, Color(0xFFF0DCE6), RoundedCornerShape(20.dp))
-            ) {
-                Image(
-                    bitmap = bmp.asImageBitmap(),
-                    contentDescription = latestDoodle.note.ifBlank { "Son çizim" },
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier.fillMaxSize()
-                )
-                Surface(
-                    onClick = { onToggleFavorite(latestDoodle.id) },
-                    shape = CircleShape,
-                    color = Color.White.copy(alpha = 0.92f),
-                    shadowElevation = 4.dp,
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(10.dp)
-                        .size(36.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = if (latestDoodle.isFavorite) IkappIcons.Heart else IkappIcons.HeartOutline,
-                            contentDescription = if (latestDoodle.isFavorite) "Favoriden çıkar" else "Favorile",
-                            tint = accentColor,
-                            modifier = Modifier.size(19.dp)
-                        )
-                    }
-                }
-            }
-            if (latestDoodle.note.isNotBlank()) {
-                Spacer(Modifier.height(8.dp))
                 Text(
-                    text = "“${latestDoodle.note}”",
-                    style = MaterialTheme.typography.titleMedium.copy(color = InkPrimary),
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
+                    text = "Çiz →",
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        color = accentColor,
+                        fontWeight = FontWeight.Bold
+                    )
                 )
             }
-        } else {
+
+            Spacer(Modifier.height(if (compactMode) 8.dp else 10.dp))
+
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1286,6 +1443,195 @@ private fun HomeDoodleShowcaseCard(
                     style = MaterialTheme.typography.bodyMedium,
                     modifier = Modifier.weight(1f)
                 )
+            }
+        } else {
+            val pagerState = rememberPagerState(pageCount = { slides.size })
+            val pagerScope = rememberCoroutineScope()
+            val activeSlide = slides.getOrNull(pagerState.currentPage)
+            val activeDoodle = (activeSlide as? HomeDoodleSlide.Doodle)?.item
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    CategoryChipBadge(
+                        label = when {
+                            activeDoodle == null -> "Son Çizim"
+                            activeDoodle.isMine -> "Senin Çizimin"
+                            else -> "${activeDoodle.senderName} çizdi"
+                        },
+                        backgroundColor = softColor,
+                        contentColor = accentColor
+                    )
+                    activeDoodle?.let { item ->
+                        Text(
+                            text = timeFormatter.format(Date(item.createdAtMillis)),
+                            style = MaterialTheme.typography.labelSmall.copy(color = InkSecondary)
+                        )
+                    }
+                }
+                Text(
+                    text = "Çiz →",
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        color = accentColor,
+                        fontWeight = FontWeight.Bold
+                    )
+                )
+            }
+
+            Spacer(Modifier.height(if (compactMode) 8.dp else 10.dp))
+
+            HorizontalPager(
+                state = pagerState,
+                pageSpacing = 12.dp,
+                modifier = Modifier.fillMaxWidth()
+            ) { pageIndex ->
+                when (val slide = slides[pageIndex]) {
+                    is HomeDoodleSlide.Doodle -> {
+                        val bmp = remember(slide.item.id, slide.item.createdAtMillis) {
+                            MediaHelper.decodeBase64ToBitmap(slide.item.imageBase64)
+                        }
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .aspectRatio(frameRatio)
+                                    .clip(RoundedCornerShape(20.dp))
+                                    .background(Color(MediaHelper.DOODLE_BG_COLOR))
+                                    .border(1.dp, Color(0xFFF0DCE6), RoundedCornerShape(20.dp))
+                            ) {
+                                if (bmp != null) {
+                                    Image(
+                                        bitmap = bmp.asImageBitmap(),
+                                        contentDescription = slide.item.note.ifBlank { "Son çizim" },
+                                        contentScale = ContentScale.Fit,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = Color(0xAA1F1926),
+                                    modifier = Modifier
+                                        .align(Alignment.BottomStart)
+                                        .padding(8.dp)
+                                ) {
+                                    Text(
+                                        text = if (slide.item.isMine) "Sen" else slide.item.senderName,
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            color = Color.White,
+                                            fontWeight = FontWeight.Bold
+                                        ),
+                                        maxLines = 1,
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                                    )
+                                }
+                                Surface(
+                                    onClick = { onToggleFavorite(slide.item.id) },
+                                    shape = CircleShape,
+                                    color = Color.White.copy(alpha = 0.92f),
+                                    shadowElevation = 4.dp,
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(10.dp)
+                                        .size(36.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = if (slide.item.isFavorite) IkappIcons.Heart else IkappIcons.HeartOutline,
+                                            contentDescription = if (slide.item.isFavorite) "Favoriden çıkar" else "Favorile",
+                                            tint = accentColor,
+                                            modifier = Modifier.size(19.dp)
+                                        )
+                                    }
+                                }
+                            }
+                            if (slide.item.note.isNotBlank()) {
+                                Spacer(Modifier.height(8.dp))
+                                Text(
+                                    text = "“${slide.item.note}”",
+                                    style = MaterialTheme.typography.titleMedium.copy(color = InkPrimary),
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+
+                    is HomeDoodleSlide.Missing -> {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .aspectRatio(frameRatio)
+                                .clip(RoundedCornerShape(20.dp))
+                                .background(SurfacePill)
+                                .border(1.dp, Color(0xFFF0DCE6), RoundedCornerShape(20.dp)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 24.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = IkappIcons.Brush,
+                                    contentDescription = null,
+                                    tint = accentColor,
+                                    modifier = Modifier.size(28.dp)
+                                )
+                                Text(
+                                    text = if (slide.isMine) {
+                                        "Sen henüz çizim bırakmadın"
+                                    } else {
+                                        "${slide.partnerName} henüz çizim bırakmadı"
+                                    },
+                                    style = MaterialTheme.typography.titleSmall.copy(
+                                        color = InkPrimary,
+                                        fontWeight = FontWeight.Bold
+                                    ),
+                                    textAlign = TextAlign.Center
+                                )
+                                Text(
+                                    text = if (slide.isMine) {
+                                        "İlk karalamanı çizmek için dokun 🎨"
+                                    } else {
+                                        "Çizdiğinde burada görünecek ♡"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall.copy(color = InkSecondary),
+                                    textAlign = TextAlign.Center
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (slides.size > 1) {
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    slides.forEachIndexed { idx, _ ->
+                        val selected = idx == pagerState.currentPage
+                        Box(
+                            modifier = Modifier
+                                .padding(horizontal = 3.dp)
+                                .height(7.dp)
+                                .width(if (selected) 22.dp else 7.dp)
+                                .clip(CircleShape)
+                                .background(if (selected) accentColor else softColor)
+                                .clickable {
+                                    pagerScope.launch { pagerState.animateScrollToPage(idx) }
+                                }
+                        )
+                    }
+                }
             }
         }
     }
@@ -1523,7 +1869,7 @@ private fun HomeDailyPhotoShowcaseCard(
 }
 
 @Composable
-private fun HomePhotoFrame(
+internal fun HomePhotoFrame(
     photo: DailyPhotoItem,
     aspectRatio: Float,
     accentColor: Color,

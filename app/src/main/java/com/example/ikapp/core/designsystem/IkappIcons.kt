@@ -1201,4 +1201,21 @@ object IkappIcons {
             }
         }
     }
+
+    val WaterDrop: ImageVector by lazy {
+        strokedIcon("WaterDrop") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.9f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            ) {
+                moveTo(12f, 3.2f)
+                curveTo(12f, 3.2f, 6f, 10.1f, 6f, 14.3f)
+                arcTo(6f, 6f, 0f, false, false, 18f, 14.3f)
+                curveTo(18f, 10.1f, 12f, 3.2f, 12f, 3.2f)
+                close()
+            }
+        }
+    }
 }

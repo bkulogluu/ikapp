@@ -36,7 +36,8 @@ data class UserProfile(
     val city: CityPreset,
     val mood: MoodType = MoodType.HAPPY,
     val batteryLevel: Int = 82,
-    val deviceToken: String = ""
+    val deviceToken: String = "",
+    val avatarBase64: String? = null
 )
 
 enum class MoodType(val label: String, val emoji: String) {
@@ -86,7 +87,8 @@ data class CoupleInfo(
     val partnerBattery: Int = 64,
     val pairedAtMillis: Long,
     val anniversaryMillis: Long? = null,
-    val partnerConnected: Boolean = true
+    val partnerConnected: Boolean = true,
+    val partnerAvatarBase64: String? = null
 )
 
 enum class CountdownEventType(val label: String) {
@@ -248,10 +250,12 @@ enum class HomeSectionType(
     DISTANCE_HERO("Mesafe & Durum", "Avatar, kilometre, saat ve ruh hali"),
     NUDGE("Seni Özledim", "Kalp atışı ve özel mesaj gönderme"),
     SECRET_TOUCH("Gizli Dokunuş", "Tam ekran parmak izi buluşma alanı"),
+    MEAL_WATER("Yemek & Su", "Öğün ve su saatleri (tıklayıp büyüt)"),
     COUNTDOWN("Akıllı Geri Sayım", "Bir sonraki buluşma sayacı"),
     DAILY_QUESTION("Günün Sorusu", "Kilitli günlük çift sorusu"),
     LATEST_DOODLE("Son Çizim", "Son çizim önizlemesi, not ve favorileme"),
     DAILY_PHOTO("Günün Karesi", "Anlık fotoğraf önizlemesi ve favorileme"),
+    MINI_CALENDAR("Mini Takvim", "Kişisel renkli kompakt ortak takvim özeti"),
     QUICK_ACTIONS("Hızlı Erişim", "Çizim, fotoğraf ve sesli not kısayolları")
 }
 
@@ -271,11 +275,22 @@ enum class HomeThemePreset(
 
 data class HomeCustomization(
     val sectionOrder: List<HomeSectionType> = HomeSectionType.entries,
-    val hiddenSections: Set<HomeSectionType> = emptySet(),
+    val hiddenSections: Set<HomeSectionType> = DEFAULT_HIDDEN_SECTIONS,
     val themePreset: HomeThemePreset = HomeThemePreset.ROMANTIC_CORAL,
     val customMotto: String = "",
-    val compactMode: Boolean = false
+    val compactMode: Boolean = false,
+    val bentoLayout: Boolean = true,
+    val showProfileAvatars: Boolean = true,
+    val mergeRecentMoments: Boolean = true,
+    val showStatusPillsInHero: Boolean = true
 ) {
+    companion object {
+        val DEFAULT_HIDDEN_SECTIONS: Set<HomeSectionType> = setOf(
+            HomeSectionType.MINI_CALENDAR,
+            HomeSectionType.QUICK_ACTIONS
+        )
+    }
+
     val normalizedOrder: List<HomeSectionType>
         get() {
             val distinct = sectionOrder.distinct()
@@ -390,6 +405,69 @@ data class CalendarCustomization(
             .ifEmpty { listOf(CalendarSectionType.CALENDAR_GRID) }
 }
 
+enum class MealSlot(val label: String, val emoji: String) {
+    BREAKFAST("Kahvaltı", "🍳"),
+    LUNCH("Öğle", "🍽️"),
+    DINNER("Akşam", "🌙")
+}
+
+data class MemberCareLog(
+    val breakfastAtMillis: Long? = null,
+    val lunchAtMillis: Long? = null,
+    val dinnerAtMillis: Long? = null,
+    val snackTimesMillis: List<Long> = emptyList(),
+    val waterTimesMillis: List<Long> = emptyList()
+) {
+    val eatenMealCount: Int
+        get() = listOfNotNull(breakfastAtMillis, lunchAtMillis, dinnerAtMillis).size
+    val snackCount: Int get() = snackTimesMillis.size
+    val lastSnackAtMillis: Long? get() = snackTimesMillis.maxOrNull()
+    val waterCount: Int get() = waterTimesMillis.size
+    val lastWaterAtMillis: Long? get() = waterTimesMillis.maxOrNull()
+
+    fun mealTime(slot: MealSlot): Long? = when (slot) {
+        MealSlot.BREAKFAST -> breakfastAtMillis
+        MealSlot.LUNCH -> lunchAtMillis
+        MealSlot.DINNER -> dinnerAtMillis
+    }
+
+    fun withMealTime(slot: MealSlot, timeMillis: Long?): MemberCareLog = when (slot) {
+        MealSlot.BREAKFAST -> copy(breakfastAtMillis = timeMillis)
+        MealSlot.LUNCH -> copy(lunchAtMillis = timeMillis)
+        MealSlot.DINNER -> copy(dinnerAtMillis = timeMillis)
+    }
+
+    fun toggleMeal(slot: MealSlot, nowMillis: Long): MemberCareLog {
+        return if (mealTime(slot) != null) withMealTime(slot, null) else withMealTime(slot, nowMillis)
+    }
+
+    fun addSnack(nowMillis: Long): MemberCareLog {
+        val updated = (snackTimesMillis + nowMillis).sorted().takeLast(24)
+        return copy(snackTimesMillis = updated)
+    }
+
+    fun removeLastSnack(): MemberCareLog {
+        if (snackTimesMillis.isEmpty()) return this
+        return copy(snackTimesMillis = snackTimesMillis.dropLast(1))
+    }
+
+    fun addWater(nowMillis: Long): MemberCareLog {
+        val updated = (waterTimesMillis + nowMillis).sorted().takeLast(24)
+        return copy(waterTimesMillis = updated)
+    }
+
+    fun removeLastWater(): MemberCareLog {
+        if (waterTimesMillis.isEmpty()) return this
+        return copy(waterTimesMillis = waterTimesMillis.dropLast(1))
+    }
+}
+
+data class DailyCareState(
+    val dateKey: String,
+    val my: MemberCareLog = MemberCareLog(),
+    val partner: MemberCareLog = MemberCareLog()
+)
+
 data class IkappUiState(
     val hasSeenOnboarding: Boolean = false,
     val apiBaseUrl: String = "",
@@ -407,6 +485,7 @@ data class IkappUiState(
     val todayQuestion: DailyQuestionState? = null,
     val questionHistory: List<DailyQuestionHistoryItem> = emptyList(),
     val customQuestions: List<CustomQuestionItem> = emptyList(),
+    val todayCare: DailyCareState? = null,
     val latestDoodle: DoodleItem? = null,
     val doodles: List<DoodleItem> = emptyList(),
     val latestNudge: NudgeItem? = null,

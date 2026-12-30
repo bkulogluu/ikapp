@@ -120,6 +120,56 @@ object MediaHelper {
 
     const val DOODLE_BG_COLOR = 0xFFFFF8FB.toInt()
     const val MAX_AUDIO_DURATION_SEC = 30
+    const val MAX_AVATAR_BASE64_LEN = 100_000
+
+    fun normalizeOptionalAvatarBase64(raw: String?): String? {
+        if (raw.isNullOrBlank()) return null
+        val cleaned = raw.substringAfter("base64,", raw).trim()
+        if (cleaned.isEmpty() || cleaned.length > MAX_AVATAR_BASE64_LEN) return null
+        return cleaned
+    }
+
+    fun uriToAvatarBase64(
+        context: Context,
+        uri: Uri,
+        targetSize: Int = 256,
+        quality: Int = 78
+    ): String? {
+        return runCatching {
+            val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            context.contentResolver.openInputStream(uri)?.use {
+                BitmapFactory.decodeStream(it, null, boundsOpts)
+            }
+            val origW = boundsOpts.outWidth
+            val origH = boundsOpts.outHeight
+            if (origW <= 0 || origH <= 0) return null
+
+            var sampleSize = 1
+            while (max(origW / sampleSize, origH / sampleSize) > targetSize * 2) {
+                sampleSize *= 2
+            }
+
+            val decodeOpts = BitmapFactory.Options().apply {
+                inSampleSize = sampleSize
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }
+            val decoded = context.contentResolver.openInputStream(uri)?.use {
+                BitmapFactory.decodeStream(it, null, decodeOpts)
+            } ?: return null
+
+            val rotated = rotateByExifIfNeeded(context, uri, decoded)
+            val minSide = kotlin.math.min(rotated.width, rotated.height).coerceAtLeast(1)
+            val cropX = ((rotated.width - minSide) / 2).coerceAtLeast(0)
+            val cropY = ((rotated.height - minSide) / 2).coerceAtLeast(0)
+            val square = Bitmap.createBitmap(rotated, cropX, cropY, minSide, minSide)
+
+            var base64 = compressBitmapToBase64(square, targetSize, quality, usePng = false)
+            if (base64.length > 80_000) {
+                base64 = compressBitmapToBase64(square, 200, 66, usePng = false)
+            }
+            normalizeOptionalAvatarBase64(base64)
+        }.getOrNull()
+    }
 
     fun decodeBase64ToBitmap(base64: String): Bitmap? {
         if (base64.isBlank()) return null

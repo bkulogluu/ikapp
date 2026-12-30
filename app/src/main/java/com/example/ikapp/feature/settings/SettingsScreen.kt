@@ -1,42 +1,40 @@
 package com.example.ikapp.feature.settings
 
 import android.Manifest
-import android.appwidget.AppWidgetManager
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.ComponentName
-import android.content.Context
+import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
+import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
+import com.example.ikapp.core.util.MediaHelper
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -47,46 +45,30 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
 import com.example.ikapp.core.data.RepoResult
-import com.example.ikapp.core.designsystem.CategoryChipBadge
 import com.example.ikapp.core.designsystem.CoralPillButton
-import com.example.ikapp.core.designsystem.GlassCard
 import com.example.ikapp.core.designsystem.IkappIcons
 import com.example.ikapp.core.designsystem.LocalFoldableMetrics
-import com.example.ikapp.core.designsystem.SecondaryPillButton
-import com.example.ikapp.feature.pairing.BackendUrlDialog
-import com.example.ikapp.ui.theme.AccentMint
 import com.example.ikapp.core.model.CityPreset
-import com.example.ikapp.core.model.CityPresets
 import com.example.ikapp.core.model.CoupleInfo
 import com.example.ikapp.core.model.HapticStrength
 import com.example.ikapp.core.model.MoodType
 import com.example.ikapp.core.model.SecuritySettings
 import com.example.ikapp.core.model.UserProfile
 import com.example.ikapp.core.sync.PartnerLiveSyncService
-import com.example.ikapp.ui.theme.DividerSoft
-import com.example.ikapp.ui.theme.ErrorRose
+import com.example.ikapp.core.util.HapticAndNotificationHelper
+import com.example.ikapp.feature.pairing.BackendUrlDialog
 import com.example.ikapp.ui.theme.InkPrimary
 import com.example.ikapp.ui.theme.InkSecondary
-import com.example.ikapp.ui.theme.PrimaryCoral
-import com.example.ikapp.ui.theme.PrimaryCoralSoft
-import com.example.ikapp.ui.theme.SuccessGreen
-import com.example.ikapp.ui.theme.SurfacePill
-import com.example.ikapp.core.util.HapticAndNotificationHelper
-import com.example.ikapp.widget.IkappDistanceWidgetProvider
-import com.example.ikapp.widget.IkappDoodleWidgetProvider
+import kotlinx.coroutines.launch
 
 @Composable
 fun SettingsScreen(
@@ -108,6 +90,7 @@ fun SettingsScreen(
     onClearBackend: () -> Unit,
     onSyncNow: suspend () -> RepoResult<Unit>,
     onUpdateProfile: (name: String, city: CityPreset, mood: MoodType) -> Unit,
+    onUpdateProfilePhoto: suspend (avatarBase64: String?) -> RepoResult<Unit>,
     onUpdatePartnerCity: (city: CityPreset) -> Unit,
     onOpenPinSetup: () -> Unit,
     onDisableLock: () -> Unit,
@@ -121,6 +104,7 @@ fun SettingsScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val isRemote = apiBaseUrl.isNotBlank()
+    var currentPage by remember { mutableStateOf(SettingsPage.HOME) }
     var pickMyCity by remember { mutableStateOf(false) }
     var pickPartnerCity by remember { mutableStateOf(false) }
     var showUnpairConfirm by remember { mutableStateOf(false) }
@@ -129,6 +113,10 @@ fun SettingsScreen(
     var syncMessage by remember { mutableStateOf<String?>(null) }
     var notifTestMessage by remember { mutableStateOf<String?>(null) }
     var notifTestIsError by remember { mutableStateOf(false) }
+    var isUpdatingPhoto by remember { mutableStateOf(false) }
+    var photoStatusMessage by remember { mutableStateOf<String?>(null) }
+    var photoStatusIsError by remember { mutableStateOf(false) }
+    var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
     val serviceRunning by PartnerLiveSyncService.isRunning.collectAsState()
     var notifGranted by remember {
         mutableStateOf(HapticAndNotificationHelper.hasNotificationPermission(context))
@@ -154,31 +142,127 @@ fun SettingsScreen(
         notifGranted = granted
     }
 
+    fun handlePickedAvatarUri(uri: Uri) {
+        scope.launch {
+            isUpdatingPhoto = true
+            photoStatusMessage = null
+            val base64 = withContext(Dispatchers.IO) {
+                MediaHelper.uriToAvatarBase64(context, uri)
+            }
+            if (base64 == null) {
+                photoStatusIsError = true
+                photoStatusMessage = "Fotoğraf işlenemedi, lütfen başka bir görsel dene."
+            } else {
+                when (val res = onUpdateProfilePhoto(base64)) {
+                    is RepoResult.Error -> {
+                        photoStatusIsError = true
+                        photoStatusMessage = res.message
+                    }
+                    is RepoResult.Success -> {
+                        photoStatusIsError = false
+                        photoStatusMessage = "Profil fotoğrafı güncellendi ✓"
+                    }
+                }
+            }
+            isUpdatingPhoto = false
+        }
+    }
+
+    val avatarGalleryLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri ->
+        if (uri != null) handlePickedAvatarUri(uri)
+    }
+
+    val avatarCameraLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture()
+    ) { success ->
+        val uri = pendingCameraUri
+        if (success && uri != null) {
+            handlePickedAvatarUri(uri)
+        }
+    }
+
+    fun openAvatarCameraInternal() {
+        runCatching {
+            val file = MediaHelper.createTempCaptureFile(context)
+            val uri = FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                file
+            )
+            pendingCameraUri = uri
+            avatarCameraLauncher.launch(uri)
+        }.onFailure {
+            photoStatusIsError = true
+            photoStatusMessage = "Kamera açılamadı. Galeriden seçmeyi deneyebilirsin."
+        }
+    }
+
+    val avatarCameraPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            openAvatarCameraInternal()
+        } else {
+            photoStatusIsError = true
+            photoStatusMessage = "Kamera izni verilmedi. Galeriden fotoğraf seçebilirsin."
+        }
+    }
+
+    fun handleRemoveAvatar() {
+        scope.launch {
+            isUpdatingPhoto = true
+            photoStatusMessage = null
+            when (val res = onUpdateProfilePhoto(null)) {
+                is RepoResult.Error -> {
+                    photoStatusIsError = true
+                    photoStatusMessage = res.message
+                }
+                is RepoResult.Success -> {
+                    photoStatusIsError = false
+                    photoStatusMessage = "Profil fotoğrafı kaldırıldı"
+                }
+            }
+            isUpdatingPhoto = false
+        }
+    }
+
+    BackHandler(enabled = currentPage != SettingsPage.HOME) {
+        currentPage = SettingsPage.HOME
+    }
+
     val foldable = LocalFoldableMetrics.current
     Box(
         modifier = modifier.fillMaxSize(),
         contentAlignment = Alignment.TopCenter
     ) {
-    LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .widthIn(max = foldable.maxContentWidth),
-        contentPadding = PaddingValues(
-            start = foldable.horizontalPadding,
-            end = foldable.horizontalPadding,
-            top = if (foldable.isCoverScreen) 8.dp else 12.dp,
-            bottom = 28.dp
-        ),
-        verticalArrangement = Arrangement.spacedBy(if (foldable.isCoverScreen) 10.dp else 14.dp)
-    ) {
-        item {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .widthIn(max = foldable.maxContentWidth)
+        ) {
+            // Sabit üst başlık (sayfa bazlı başlık + geri butonu)
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(
+                        start = foldable.horizontalPadding,
+                        end = foldable.horizontalPadding,
+                        top = if (foldable.isCoverScreen) 8.dp else 12.dp,
+                        bottom = 8.dp
+                    ),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Surface(
-                    onClick = onNavigateBack,
+                    onClick = {
+                        if (currentPage == SettingsPage.HOME) {
+                            onNavigateBack()
+                        } else {
+                            currentPage = SettingsPage.HOME
+                        }
+                    },
                     shape = CircleShape,
                     color = Color.White.copy(alpha = 0.9f),
                     shadowElevation = 4.dp,
@@ -194,648 +278,163 @@ fun SettingsScreen(
                     }
                 }
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(text = "Ayarlar & Gizlilik", style = MaterialTheme.typography.headlineLarge)
                     Text(
-                        text = "Profil, konum, widget ve güvenlik tercihlerin",
+                        text = currentPage.title,
+                        style = MaterialTheme.typography.headlineLarge
+                    )
+                    Text(
+                        text = currentPage.subtitle,
                         style = MaterialTheme.typography.bodyMedium
                     )
                 }
             }
-        }
 
-        // Profil & Ruh Hali
-        item {
-            GlassCard(cornerRadius = 26.dp, modifier = Modifier.fillMaxWidth()) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(50.dp)
-                            .clip(CircleShape)
-                            .background(PrimaryCoralSoft),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = user.displayName.take(1).uppercase(),
-                            style = MaterialTheme.typography.headlineMedium.copy(color = PrimaryCoral)
-                        )
+            // Yönlü kaydırma animasyonlu sayfa geçişi
+            AnimatedContent(
+                targetState = currentPage,
+                transitionSpec = {
+                    if (targetState != SettingsPage.HOME && initialState == SettingsPage.HOME) {
+                        (slideInHorizontally { it / 4 } + fadeIn()) togetherWith
+                            (slideOutHorizontally { -it / 4 } + fadeOut())
+                    } else {
+                        (slideInHorizontally { -it / 4 } + fadeIn()) togetherWith
+                            (slideOutHorizontally { it / 4 } + fadeOut())
                     }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(text = user.displayName, style = MaterialTheme.typography.titleLarge)
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Text(
-                                text = "Bağlantı kodu: ${couple.roomCode}",
-                                style = MaterialTheme.typography.bodyMedium
+                },
+                label = "settingsPages",
+                modifier = Modifier.weight(1f)
+            ) { page ->
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(
+                        start = foldable.horizontalPadding,
+                        end = foldable.horizontalPadding,
+                        top = 6.dp,
+                        bottom = 28.dp
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    item(key = page.name) {
+                        when (page) {
+                            SettingsPage.HOME -> SettingsHomePage(
+                                user = user,
+                                couple = couple,
+                                isRemote = isRemote,
+                                serviceRunning = serviceRunning,
+                                hapticStrength = hapticStrength,
+                                securitySettings = securitySettings,
+                                onOpenPage = { currentPage = it }
                             )
-                            Surface(
-                                onClick = {
-                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                    cm.setPrimaryClip(ClipData.newPlainText("ikapp_code", couple.roomCode))
-                                    android.widget.Toast.makeText(
+
+                            SettingsPage.PROFILE -> SettingsProfilePage(
+                                user = user,
+                                couple = couple,
+                                isRemote = isRemote,
+                                isUpdatingPhoto = isUpdatingPhoto,
+                                photoStatusMessage = photoStatusMessage,
+                                photoStatusIsError = photoStatusIsError,
+                                onPickFromGallery = { avatarGalleryLauncher.launch("image/*") },
+                                onTakePhoto = {
+                                    val hasCam = ContextCompat.checkSelfPermission(
                                         context,
-                                        "Bağlantı kodu kopyalandı: ${couple.roomCode}",
-                                        android.widget.Toast.LENGTH_SHORT
-                                    ).show()
+                                        Manifest.permission.CAMERA
+                                    ) == PackageManager.PERMISSION_GRANTED
+                                    if (hasCam) {
+                                        openAvatarCameraInternal()
+                                    } else {
+                                        avatarCameraPermLauncher.launch(Manifest.permission.CAMERA)
+                                    }
                                 },
-                                shape = CircleShape,
-                                color = PrimaryCoralSoft
-                            ) {
-                                Box(
-                                    modifier = Modifier.padding(6.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = IkappIcons.Copy,
-                                        contentDescription = "Kodu kopyala",
-                                        tint = PrimaryCoral,
-                                        modifier = Modifier.size(14.dp)
+                                onRemovePhoto = { handleRemoveAvatar() },
+                                onUpdateProfile = onUpdateProfile,
+                                onOpenMyCityPicker = { pickMyCity = true },
+                                onOpenPartnerCityPicker = { pickPartnerCity = true }
+                            )
+
+                            SettingsPage.NOTIFICATIONS -> SettingsNotificationsPage(
+                                serviceRunning = serviceRunning,
+                                liveSyncEnabled = liveSyncEnabled,
+                                notifGranted = notifGranted,
+                                batteryUnrestricted = batteryUnrestricted,
+                                hapticStrength = hapticStrength,
+                                nudgeCooldownSeconds = nudgeCooldownSeconds,
+                                notifTestMessage = notifTestMessage,
+                                notifTestIsError = notifTestIsError,
+                                onToggleLiveSync = onToggleLiveSync,
+                                onRequestNotificationPermission = {
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                        notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                    }
+                                },
+                                onTestNotification = {
+                                    if (!HapticAndNotificationHelper.hasNotificationPermission(context)) {
+                                        notifTestIsError = true
+                                        notifTestMessage = "Önce bildirim iznini açmalısın."
+                                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                            notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                        }
+                                        return@SettingsNotificationsPage
+                                    }
+                                    HapticAndNotificationHelper.triggerHeartbeatHaptic(context, hapticStrength)
+                                    HapticAndNotificationHelper.showPartnerNotification(
+                                        context = context,
+                                        id = 49999,
+                                        title = "ikapp Test Bildirimi 💓",
+                                        body = "Anlık bildirimler ve titreşim sorunsuz çalışıyor!",
+                                        openSection = HapticAndNotificationHelper.SECTION_HOME
                                     )
-                                }
-                            }
-                        }
-                        if (!couple.partnerConnected) {
-                            Spacer(Modifier.height(6.dp))
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = ErrorRose.copy(alpha = 0.1f)
-                            ) {
-                                Text(
-                                    text = "${couple.partnerName} şu an oturumdan ayrıldı • Aynı kodla tekrar katılabilir",
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        color = ErrorRose,
-                                        fontWeight = FontWeight.SemiBold
-                                    ),
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-
-                Spacer(Modifier.height(14.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Şu anki ruh halin",
-                        style = MaterialTheme.typography.labelMedium.copy(color = InkSecondary)
-                    )
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = PrimaryCoralSoft
-                        ) {
-                            Text(
-                                text = "${user.mood.emoji} ${user.mood.label}",
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    color = PrimaryCoral,
-                                    fontWeight = FontWeight.Bold
-                                ),
-                                maxLines = 1,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    notifTestIsError = false
+                                    notifTestMessage = "Test bildirimi gönderildi!"
+                                },
+                                onSetHapticStrength = onSetHapticStrength,
+                                onSetNudgeCooldownSeconds = onSetNudgeCooldownSeconds,
+                                onTestHaptic = onTestHaptic
                             )
-                        }
-                        Text(
-                            text = "Kaydır →",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                color = InkSecondary.copy(alpha = 0.75f)
-                            )
-                        )
-                    }
-                }
-                Spacer(Modifier.height(10.dp))
-                LazyRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    contentPadding = PaddingValues(horizontal = 2.dp)
-                ) {
-                    items(MoodType.entries, key = { it.name }) { mood ->
-                        val selected = user.mood == mood
-                        Surface(
-                            onClick = { onUpdateProfile(user.displayName, user.city, mood) },
-                            shape = RoundedCornerShape(18.dp),
-                            color = if (selected) PrimaryCoralSoft else SurfacePill,
-                            border = BorderStroke(
-                                width = if (selected) 1.5.dp else 1.dp,
-                                color = if (selected) PrimaryCoral else Color.White
-                            )
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Text(
-                                    text = mood.emoji,
-                                    style = MaterialTheme.typography.headlineSmall
-                                )
-                                Text(
-                                    text = mood.label,
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        color = if (selected) PrimaryCoral else InkPrimary,
-                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                                    ),
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
 
-        // Konum & Mesafe (Manuel şehir seçimi — pil ve gizlilik dostu)
-        item {
-            GlassCard(cornerRadius = 26.dp, modifier = Modifier.fillMaxWidth()) {
-                Text(text = "Konum & Saat Farkı", style = MaterialTheme.typography.titleMedium)
-                Spacer(Modifier.height(10.dp))
-                SettingsRowItem(
-                    title = "Senin şehrin",
-                    subtitle = "${user.city.name}, ${user.city.country}",
-                    icon = IkappIcons.Location,
-                    onClick = { pickMyCity = true }
-                )
-                if (!isRemote) {
-                    HorizontalDivider(color = DividerSoft, modifier = Modifier.padding(vertical = 8.dp))
-                    SettingsRowItem(
-                        title = "${couple.partnerName}'in şehri (önizleme)",
-                        subtitle = "${couple.partnerCity.name}, ${couple.partnerCity.country}",
-                        icon = IkappIcons.HeartOutline,
-                        onClick = { pickPartnerCity = true }
-                    )
-                }
-            }
-        }
-
-        // Cloudflare D1 Bulut Senkron
-        item {
-            GlassCard(cornerRadius = 26.dp, modifier = Modifier.fillMaxWidth()) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(text = "Cloudflare D1 Senkron", style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            text = if (isRemote) apiBaseUrl else "Şu an yerel demo modunda çalışıyor.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            maxLines = 1
-                        )
-                    }
-                    CategoryChipBadge(
-                        label = if (isRemote) "Canlı" else "Yerel",
-                        backgroundColor = if (isRemote) AccentMint else SurfacePill,
-                        contentColor = if (isRemote) SuccessGreen else InkSecondary
-                    )
-                }
-                if (syncError != null) {
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        text = syncError,
-                        style = MaterialTheme.typography.labelMedium.copy(color = ErrorRose)
-                    )
-                } else if (syncMessage != null) {
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        text = syncMessage.orEmpty(),
-                        style = MaterialTheme.typography.labelMedium.copy(color = SuccessGreen)
-                    )
-                }
-                Spacer(Modifier.height(12.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    SecondaryPillButton(
-                        text = if (isRemote) "URL Değiştir" else "D1 Bağla",
-                        height = 44.dp,
-                        onClick = { showServerDialog = true },
-                        modifier = Modifier.weight(1f)
-                    )
-                    if (isRemote) {
-                        CoralPillButton(
-                            text = if (isSyncing) "Eşitleniyor..." else "Şimdi Eşitle",
-                            height = 44.dp,
-                            enabled = !isSyncing,
-                            onClick = {
-                                scope.launch {
-                                    when (val res = onSyncNow()) {
-                                        is RepoResult.Error -> syncMessage = null
-                                        is RepoResult.Success -> syncMessage = "D1 ile eşitlendi!"
+                            SettingsPage.WIDGETS_SYNC -> SettingsWidgetsSyncPage(
+                                apiBaseUrl = apiBaseUrl,
+                                isRemote = isRemote,
+                                isSyncing = isSyncing,
+                                syncError = syncError,
+                                syncMessage = syncMessage,
+                                notifGranted = notifGranted,
+                                widgetMessage = widgetMessage,
+                                onWidgetMessage = { widgetMessage = it },
+                                onRequestNotificationPermission = {
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                        notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                    }
+                                },
+                                onOpenServerDialog = { showServerDialog = true },
+                                onSyncNowClick = {
+                                    scope.launch {
+                                        when (onSyncNow()) {
+                                            is RepoResult.Error -> syncMessage = null
+                                            is RepoResult.Success -> syncMessage = "D1 ile eşitlendi!"
+                                        }
                                     }
                                 }
-                            },
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                }
-            }
-        }
-
-        // Ana Ekran Widget'ları & Bildirimler
-        item {
-            GlassCard(cornerRadius = 26.dp, modifier = Modifier.fillMaxWidth()) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(text = "Ana Ekran Widget'ları", style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            text = "Mesafe sayacı ve canlı çizim notlarını ana ekranına ekle.",
-                            style = MaterialTheme.typography.bodyMedium
-                        )
-                    }
-                    CategoryChipBadge(label = "Faz 1 & 2")
-                }
-                Spacer(Modifier.height(12.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    CoralPillButton(
-                        text = "Mesafe Widget'ı",
-                        leadingIcon = IkappIcons.Widget,
-                        height = 46.dp,
-                        onClick = {
-                            IkappDistanceWidgetProvider.notifyAllWidgets(context)
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                                val mgr = AppWidgetManager.getInstance(context)
-                                val provider = ComponentName(context, IkappDistanceWidgetProvider::class.java)
-                                if (mgr.isRequestPinAppWidgetSupported) {
-                                    mgr.requestPinAppWidget(provider, null, null)
-                                    widgetMessage = "Mesafe widget ekleme isteği gönderildi!"
-                                } else {
-                                    widgetMessage = "Ana ekrana basılı tutup Widget'lar menüsünden ikapp'ı ekleyebilirsin."
-                                }
-                            } else {
-                                widgetMessage = "Ana ekrana basılı tutup Widget'lar menüsünden ikapp'ı ekleyebilirsin."
-                            }
-                        },
-                        modifier = Modifier.weight(1f)
-                    )
-                    SecondaryPillButton(
-                        text = "Çizim Widget'ı",
-                        leadingIcon = IkappIcons.Brush,
-                        height = 46.dp,
-                        onClick = {
-                            IkappDoodleWidgetProvider.notifyAllWidgets(context)
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                                val mgr = AppWidgetManager.getInstance(context)
-                                val provider = ComponentName(context, IkappDoodleWidgetProvider::class.java)
-                                if (mgr.isRequestPinAppWidgetSupported) {
-                                    mgr.requestPinAppWidget(provider, null, null)
-                                    widgetMessage = "Çizim widget ekleme isteği gönderildi!"
-                                } else {
-                                    widgetMessage = "Ana ekrana basılı tutup Widget'lar menüsünden 'ikapp Çizim & Not'u ekleyebilirsin."
-                                }
-                            } else {
-                                widgetMessage = "Ana ekrana basılı tutup Widget'lar menüsünden 'ikapp Çizim & Not'u ekleyebilirsin."
-                            }
-                        },
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    HorizontalDivider(color = DividerSoft, modifier = Modifier.padding(vertical = 10.dp))
-                    SettingsRowItem(
-                        title = "Anlık Bildirimler",
-                        subtitle = if (notifGranted) "Aktif — dürtme, çizim ve fotoğraflar bildirilir" else "Açmak için dokun (Android 13+)",
-                        icon = IkappIcons.Bell,
-                        onClick = {
-                            if (!notifGranted) {
-                                notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                            }
-                        }
-                    )
-                }
-                if (widgetMessage != null) {
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        text = widgetMessage.orEmpty(),
-                        style = MaterialTheme.typography.labelMedium.copy(color = SuccessGreen)
-                    )
-                }
-            }
-        }
-
-        // Arka Plan & Anlık Bildirimler
-        item {
-            GlassCard(cornerRadius = 26.dp, modifier = Modifier.fillMaxWidth()) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(
-                            imageVector = IkappIcons.Bell,
-                            contentDescription = null,
-                            tint = PrimaryCoral,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Text(text = "Arka Plan & Anlık Bildirimler", style = MaterialTheme.typography.titleMedium)
-                    }
-                    CategoryChipBadge(
-                        label = if (serviceRunning) "Canlı ✓" else "Kapalı",
-                        backgroundColor = if (serviceRunning) AccentMint else SurfacePill,
-                        contentColor = if (serviceRunning) SuccessGreen else InkSecondary
-                    )
-                }
-
-                Spacer(Modifier.height(10.dp))
-                ToggleSettingRow(
-                    title = "Canlı Arka Plan Bağlantısı",
-                    subtitle = "Uygulama kapalıyken bile bildirim ve widget'ları anında yakalar",
-                    checked = liveSyncEnabled,
-                    onCheckedChange = onToggleLiveSync
-                )
-
-                HorizontalDivider(color = DividerSoft, modifier = Modifier.padding(vertical = 8.dp))
-                SettingsRowItem(
-                    title = "Bildirim İzni",
-                    subtitle = if (notifGranted) "Aktif ✓" else "Kapalı — Açmak için dokun",
-                    icon = IkappIcons.Bell,
-                    onClick = {
-                        if (!notifGranted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                            notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                        }
-                    }
-                )
-
-                HorizontalDivider(color = DividerSoft, modifier = Modifier.padding(vertical = 8.dp))
-                SettingsRowItem(
-                    title = "Pil Optimizasyonu",
-                    subtitle = if (batteryUnrestricted) {
-                        "Sınırsız ✓ (Arka planda kapanmaz)"
-                    } else {
-                        "Kısıtlı — Dokun ve Sınırsız Yap"
-                    },
-                    icon = IkappIcons.Shield,
-                    onClick = {
-                        HapticAndNotificationHelper.openBatteryOptimizationSettings(context)
-                    }
-                )
-
-                Spacer(Modifier.height(6.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    if (notifTestMessage != null) {
-                        Text(
-                            text = notifTestMessage.orEmpty(),
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                color = if (notifTestIsError) ErrorRose else SuccessGreen
-                            ),
-                            modifier = Modifier.weight(1f)
-                        )
-                    } else {
-                        Spacer(Modifier.weight(1f))
-                    }
-                    TextButton(
-                        onClick = {
-                            if (!HapticAndNotificationHelper.hasNotificationPermission(context)) {
-                                notifTestIsError = true
-                                notifTestMessage = "Önce bildirim iznini açmalısın."
-                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                    notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                }
-                                return@TextButton
-                            }
-                            HapticAndNotificationHelper.triggerHeartbeatHaptic(context, hapticStrength)
-                            HapticAndNotificationHelper.showPartnerNotification(
-                                context = context,
-                                id = 49999,
-                                title = "ikapp Test Bildirimi 💓",
-                                body = "Anlık bildirimler ve titreşim sorunsuz çalışıyor!",
-                                openSection = HapticAndNotificationHelper.SECTION_HOME
                             )
-                            notifTestIsError = false
-                            notifTestMessage = "Test bildirimi gönderildi!"
-                        }
-                    ) {
-                        Text(
-                            text = "Test Bildirimi",
-                            style = MaterialTheme.typography.labelLarge.copy(color = PrimaryCoral)
-                        )
-                    }
-                }
-            }
-        }
 
-        // Kalp Atışı & Titreşim Ayarları
-        item {
-            GlassCard(cornerRadius = 26.dp, modifier = Modifier.fillMaxWidth()) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(
-                            imageVector = IkappIcons.Heart,
-                            contentDescription = null,
-                            tint = PrimaryCoral,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Text(text = "Kalp Atışı & Titreşim", style = MaterialTheme.typography.titleMedium)
-                    }
-                    TextButton(onClick = onTestHaptic) {
-                        Text(
-                            text = "Test Et",
-                            style = MaterialTheme.typography.labelLarge.copy(color = PrimaryCoral)
-                        )
-                    }
-                }
+                            SettingsPage.SECURITY -> SettingsSecurityPage(
+                                securitySettings = securitySettings,
+                                canUseBiometrics = canUseBiometrics,
+                                onOpenPinSetup = onOpenPinSetup,
+                                onDisableLock = onDisableLock,
+                                onToggleBiometric = onToggleBiometric,
+                                onToggleScreenshotBlock = onToggleScreenshotBlock
+                            )
 
-                Text(
-                    text = "Titreşim şiddeti",
-                    style = MaterialTheme.typography.labelMedium.copy(color = InkSecondary)
-                )
-                Spacer(Modifier.height(8.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    HapticStrength.entries.forEach { strength ->
-                        val selected = hapticStrength == strength
-                        Surface(
-                            onClick = { onSetHapticStrength(strength) },
-                            shape = RoundedCornerShape(16.dp),
-                            color = if (selected) PrimaryCoralSoft else SurfacePill,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 8.dp, vertical = 10.dp)
-                            ) {
-                                Text(
-                                    text = strength.label,
-                                    style = MaterialTheme.typography.labelMedium.copy(
-                                        color = if (selected) PrimaryCoral else InkSecondary,
-                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                                    ),
-                                    textAlign = TextAlign.Center,
-                                    maxLines = 1
-                                )
-                            }
-                        }
-                    }
-                }
-
-                Spacer(Modifier.height(14.dp))
-                Text(
-                    text = "Gönderim aralığı (bekleme süresi)",
-                    style = MaterialTheme.typography.labelMedium.copy(color = InkSecondary)
-                )
-                Spacer(Modifier.height(8.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    listOf(3, 5, 10, 15).forEach { seconds ->
-                        val selected = nudgeCooldownSeconds == seconds
-                        Surface(
-                            onClick = { onSetNudgeCooldownSeconds(seconds) },
-                            shape = RoundedCornerShape(16.dp),
-                            color = if (selected) PrimaryCoralSoft else SurfacePill,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 6.dp, vertical = 10.dp)
-                            ) {
-                                Text(
-                                    text = "$seconds sn",
-                                    style = MaterialTheme.typography.labelMedium.copy(
-                                        color = if (selected) PrimaryCoral else InkSecondary,
-                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                                    ),
-                                    textAlign = TextAlign.Center,
-                                    maxLines = 1
-                                )
-                            }
+                            SettingsPage.SESSION -> SettingsSessionPage(
+                                couple = couple,
+                                onRequestLeave = { showUnpairConfirm = true },
+                                onSignOut = onSignOut
+                            )
                         }
                     }
                 }
             }
         }
-
-        // Güvenlik & Uygulama İçi Kilit
-        item {
-            GlassCard(cornerRadius = 26.dp, modifier = Modifier.fillMaxWidth()) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(
-                        imageVector = IkappIcons.Shield,
-                        contentDescription = null,
-                        tint = PrimaryCoral,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Text(text = "Güvenlik ve Gizlilik", style = MaterialTheme.typography.titleMedium)
-                }
-                Spacer(Modifier.height(12.dp))
-
-                ToggleSettingRow(
-                    title = "PIN Kilidi",
-                    subtitle = if (securitySettings.isLockEnabled) "Aktif — 30 sn sonra kilitlenir" else "Kapalı",
-                    checked = securitySettings.isLockEnabled,
-                    onCheckedChange = { enable ->
-                        if (enable) onOpenPinSetup() else onDisableLock()
-                    }
-                )
-
-                if (securitySettings.isLockEnabled) {
-                    HorizontalDivider(color = DividerSoft, modifier = Modifier.padding(vertical = 8.dp))
-                    ToggleSettingRow(
-                        title = "Biyometrik Kilit",
-                        subtitle = if (canUseBiometrics) "Parmak izi / Yüz tanıma ile aç" else "Bu cihazda desteklenmiyor",
-                        checked = securitySettings.isBiometricEnabled && canUseBiometrics,
-                        enabled = canUseBiometrics,
-                        onCheckedChange = onToggleBiometric
-                    )
-                    HorizontalDivider(color = DividerSoft, modifier = Modifier.padding(vertical = 8.dp))
-                    SettingsRowItem(
-                        title = "PIN Kodunu Değiştir",
-                        subtitle = "4 haneli yeni kod belirle",
-                        icon = IkappIcons.Key,
-                        onClick = onOpenPinSetup
-                    )
-                }
-
-                HorizontalDivider(color = DividerSoft, modifier = Modifier.padding(vertical = 8.dp))
-                ToggleSettingRow(
-                    title = "Ekran Görüntüsünü Engelle",
-                    subtitle = "FLAG_SECURE ile özel anıları koru",
-                    checked = securitySettings.isScreenshotBlocked,
-                    onCheckedChange = onToggleScreenshotBlock
-                )
-            }
-        }
-
-        // Eşleşme ve Oturum
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                SecondaryPillButton(
-                    text = "Oturumdan Ayrıl",
-                    onClick = { showUnpairConfirm = true },
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Surface(
-                    onClick = onSignOut,
-                    shape = RoundedCornerShape(28.dp),
-                    color = ErrorRose.copy(alpha = 0.1f),
-                    modifier = Modifier.fillMaxWidth().height(50.dp)
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center
-                    ) {
-                        Icon(
-                            imageVector = IkappIcons.LogOut,
-                            contentDescription = null,
-                            tint = ErrorRose,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = "Kod Giriş Ekranına Dön",
-                            style = MaterialTheme.typography.labelLarge.copy(color = ErrorRose)
-                        )
-                    }
-                }
-            }
-        }
-    }
     }
 
     if (pickMyCity) {
@@ -882,7 +481,7 @@ fun SettingsScreen(
             title = { Text("Oturumdan ayrılmak istediğine emin misin?") },
             text = {
                 Text(
-                    "Ortak anılarınız ve verileriniz eşinde korunur. İstediğin zaman aynı ${couple.roomCode} kodu ile eşinin onayını alarak bu oturuma tekrar katılabilirsin.",
+                    "Ortak anılarınız ve verileriniz eşinde korunur. İstediğin zaman aynı ${couple.roomCode} kodu ile eşinin onayını alarak bu oturuma tekrar katılabilirsin. Eşleştirme bitirilip 60 gün boyunca kullanılmayan hesapların verileri otomatik olarak silinir.",
                     style = MaterialTheme.typography.bodyMedium
                 )
             },
@@ -903,138 +502,4 @@ fun SettingsScreen(
             }
         )
     }
-}
-
-@Composable
-private fun SettingsRowItem(
-    title: String,
-    subtitle: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    onClick: () -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Box(
-            modifier = Modifier
-                .size(38.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(SurfacePill),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = PrimaryCoral,
-                modifier = Modifier.size(18.dp)
-            )
-        }
-        Column(modifier = Modifier.weight(1f)) {
-            Text(text = title, style = MaterialTheme.typography.titleMedium)
-            Text(text = subtitle, style = MaterialTheme.typography.bodyMedium)
-        }
-        Icon(
-            imageVector = IkappIcons.ChevronRight,
-            contentDescription = null,
-            tint = InkSecondary,
-            modifier = Modifier.size(18.dp)
-        )
-    }
-}
-
-@Composable
-private fun ToggleSettingRow(
-    title: String,
-    subtitle: String,
-    checked: Boolean,
-    enabled: Boolean = true,
-    onCheckedChange: (Boolean) -> Unit
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-            Text(text = title, style = MaterialTheme.typography.titleMedium)
-            Text(text = subtitle, style = MaterialTheme.typography.bodyMedium)
-        }
-        Switch(
-            checked = checked,
-            enabled = enabled,
-            onCheckedChange = onCheckedChange,
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = Color.White,
-                checkedTrackColor = PrimaryCoral
-            )
-        )
-    }
-}
-
-@Composable
-private fun CityPickerDialog(
-    title: String,
-    selectedCity: CityPreset,
-    onDismiss: () -> Unit,
-    onSelect: (CityPreset) -> Unit
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = Color(0xFFFDF7FA),
-        shape = RoundedCornerShape(28.dp),
-        title = { Text(text = title, style = MaterialTheme.typography.headlineMedium) },
-        text = {
-            LazyColumn(
-                modifier = Modifier.height(320.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                items(CityPresets.all, key = { it.name }) { city ->
-                    val selected = city.name == selectedCity.name
-                    Surface(
-                        onClick = { onSelect(city) },
-                        shape = RoundedCornerShape(18.dp),
-                        color = if (selected) PrimaryCoralSoft else SurfacePill,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column {
-                                Text(
-                                    text = city.name,
-                                    style = MaterialTheme.typography.titleMedium.copy(
-                                        color = if (selected) PrimaryCoral else InkPrimary
-                                    )
-                                )
-                                Text(
-                                    text = "${city.country} • ${city.timezoneId}",
-                                    style = MaterialTheme.typography.labelSmall.copy(color = InkSecondary)
-                                )
-                            }
-                            if (selected) {
-                                Icon(
-                                    imageVector = IkappIcons.Check,
-                                    contentDescription = null,
-                                    tint = PrimaryCoral,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Kapat", color = InkSecondary)
-            }
-        }
-    )
 }

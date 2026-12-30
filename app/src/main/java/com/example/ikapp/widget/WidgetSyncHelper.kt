@@ -346,7 +346,12 @@ object WidgetSyncHelper {
         if (token.isBlank()) return@withContext
 
         val client = CloudflareD1Client()
-        val stateRes = client.fetchState(baseUrl, token, IkappFormatters.formatDateKey())
+        val stateRes = client.fetchState(
+            baseUrl = baseUrl,
+            token = token,
+            dateKey = IkappFormatters.formatDateKey(),
+            isBackground = true
+        )
         if (stateRes !is RepoResult.Success) return@withContext
         val dto = stateRes.data
 

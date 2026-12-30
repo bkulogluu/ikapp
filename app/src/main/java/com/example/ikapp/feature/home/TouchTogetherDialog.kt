@@ -150,6 +150,7 @@ fun TouchTogetherHomeCard(
     onPollTouch: suspend () -> RepoResult<TouchSyncState>,
     onExpand: (revealOrigin: Offset) -> Unit,
     sharedState: TouchPadSharedState = rememberTouchPadSharedState(initialPartnerHolding),
+    bentoTile: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     var charmCenterInWindow by remember { mutableStateOf(Offset.Unspecified) }
@@ -200,7 +201,7 @@ fun TouchTogetherHomeCard(
         label = "glowAlpha"
     )
 
-    val pillShape = RoundedCornerShape(30.dp)
+    val pillShape = RoundedCornerShape(if (bentoTile) 24.dp else 30.dp)
     val borderBrush = Brush.linearGradient(
         colors = if (partnerWaiting) {
             listOf(MyCursorPrimary.copy(alpha = 0.75f), PartnerCursorPrimary.copy(alpha = 0.85f))
@@ -208,6 +209,126 @@ fun TouchTogetherHomeCard(
             listOf(Color(0x55EF7479), Color(0x558A70FF))
         }
     )
+
+    if (bentoTile) {
+        Column(
+            modifier = modifier
+                .fillMaxWidth()
+                .height(116.dp)
+                .onGloballyPositioned { coords ->
+                    val pos = coords.positionInWindow()
+                    charmCenterInWindow = Offset(
+                        x = pos.x + coords.size.width * 0.5f,
+                        y = pos.y + coords.size.height * 0.5f
+                    )
+                }
+                .clip(pillShape)
+                .background(
+                    Brush.linearGradient(
+                        colors = if (partnerWaiting) {
+                            listOf(Color(0xF5FFF0F5), Color(0xF5F1EDFF))
+                        } else {
+                            listOf(Color(0xE8FFFFFF), Color(0xEBFCF2F8), Color(0xEBF4F1FF))
+                        }
+                    )
+                )
+                .border(width = if (partnerWaiting) 1.6.dp else 1.dp, brush = borderBrush, shape = pillShape)
+                .clickable { onExpand(charmCenterInWindow) }
+                .padding(13.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(46.dp)
+                        .height(28.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        drawCircle(
+                            color = (if (partnerWaiting) PartnerCursorPrimary else MyCursorPrimary).copy(alpha = glowAlpha * 0.35f),
+                            radius = size.minDimension * 0.62f * breathScale
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.CenterStart)
+                            .size(24.dp)
+                            .scale(if (partnerWaiting) 1f else breathScale)
+                            .clip(CircleShape)
+                            .background(Brush.linearGradient(listOf(MyCursorLight, MyCursorPrimary)))
+                            .border(1.5.dp, Color.White, CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = IkappIcons.Fingerprint,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier
+                                .size(14.dp)
+                                .graphicsLayer { rotationZ = 10f }
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .size(24.dp)
+                            .scale(if (partnerWaiting) breathScale else 1f)
+                            .clip(CircleShape)
+                            .background(Brush.linearGradient(listOf(PartnerCursorLight, PartnerCursorPrimary)))
+                            .border(1.5.dp, Color.White, CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = IkappIcons.Fingerprint,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier
+                                .size(14.dp)
+                                .graphicsLayer { rotationZ = -10f }
+                        )
+                    }
+                }
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (partnerWaiting) Color(0xFFEAE7FF) else PrimaryCoralSoft
+                ) {
+                    Text(
+                        text = if (partnerWaiting) "Canlı" else "✦",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            color = if (partnerWaiting) PartnerCursorPrimary else PrimaryCoral,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 10.sp
+                        ),
+                        maxLines = 1,
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                    )
+                }
+            }
+            Spacer(Modifier.weight(1f))
+            Text(
+                text = "Gizli Dokunuş",
+                style = MaterialTheme.typography.titleSmall.copy(
+                    color = InkPrimary,
+                    fontWeight = FontWeight.Bold
+                ),
+                maxLines = 1
+            )
+            Text(
+                text = if (partnerWaiting) "$partnerName bekliyor!" else "Dokun & buluş",
+                style = MaterialTheme.typography.labelSmall.copy(
+                    color = if (partnerWaiting) PartnerCursorPrimary else InkSecondary,
+                    fontWeight = if (partnerWaiting) FontWeight.SemiBold else FontWeight.Normal
+                ),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        return
+    }
 
     Box(
         modifier = modifier
