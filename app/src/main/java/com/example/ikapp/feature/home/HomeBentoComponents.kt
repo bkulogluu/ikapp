@@ -792,64 +792,15 @@ internal fun HomeMergedMomentsCard(
                         ) { pageIndex ->
                             when (val slide = doodleSlides[pageIndex]) {
                                 is MergedDoodleSlide.Doodle -> {
-                                    val bmp = remember(slide.item.id, slide.item.createdAtMillis) {
-                                        MediaHelper.decodeBase64ToBitmap(slide.item.imageBase64)
-                                    }
                                     Column(modifier = Modifier.fillMaxWidth()) {
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .aspectRatio(16f / 10f)
-                                                .clip(RoundedCornerShape(20.dp))
-                                                .background(Color(MediaHelper.DOODLE_BG_COLOR))
-                                                .border(1.dp, Color(0xFFF0DCE6), RoundedCornerShape(20.dp))
-                                        ) {
-                                            if (bmp != null) {
-                                                Image(
-                                                    bitmap = bmp.asImageBitmap(),
-                                                    contentDescription = slide.item.note.ifBlank { "Son çizim" },
-                                                    contentScale = ContentScale.Fit,
-                                                    modifier = Modifier.fillMaxSize()
-                                                )
-                                            }
-                                            Surface(
-                                                shape = RoundedCornerShape(12.dp),
-                                                color = Color(0xAA1F1926),
-                                                modifier = Modifier
-                                                    .align(Alignment.BottomStart)
-                                                    .padding(8.dp)
-                                            ) {
-                                                Text(
-                                                    text = "${if (slide.item.isMine) "Sen" else slide.item.senderName} • ${timeFormatter.format(Date(slide.item.createdAtMillis))}",
-                                                    style = MaterialTheme.typography.labelSmall.copy(
-                                                        color = Color.White,
-                                                        fontWeight = FontWeight.SemiBold,
-                                                        fontSize = 10.sp
-                                                    ),
-                                                    maxLines = 1,
-                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                                )
-                                            }
-                                            Surface(
-                                                onClick = { onToggleDoodleFavorite(slide.item.id) },
-                                                shape = CircleShape,
-                                                color = Color.White.copy(alpha = 0.92f),
-                                                shadowElevation = 3.dp,
-                                                modifier = Modifier
-                                                    .align(Alignment.TopEnd)
-                                                    .padding(8.dp)
-                                                    .size(34.dp)
-                                            ) {
-                                                Box(contentAlignment = Alignment.Center) {
-                                                    Icon(
-                                                        imageVector = if (slide.item.isFavorite) IkappIcons.Heart else IkappIcons.HeartOutline,
-                                                        contentDescription = if (slide.item.isFavorite) "Favoriden çıkar" else "Favorile",
-                                                        tint = accentColor,
-                                                        modifier = Modifier.size(18.dp)
-                                                    )
-                                                }
-                                            }
-                                        }
+                                        HomeDoodleFrame(
+                                            doodle = slide.item,
+                                            badgeText = "${if (slide.item.isMine) "Sen" else slide.item.senderName} • ${timeFormatter.format(Date(slide.item.createdAtMillis))}",
+                                            aspectRatio = 16f / 10f,
+                                            accentColor = accentColor,
+                                            onToggleFavorite = { onToggleDoodleFavorite(slide.item.id) },
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
                                         if (slide.item.note.isNotBlank()) {
                                             Spacer(Modifier.height(8.dp))
                                             Text(

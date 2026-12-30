@@ -1493,63 +1493,15 @@ private fun HomeDoodleShowcaseCard(
             ) { pageIndex ->
                 when (val slide = slides[pageIndex]) {
                     is HomeDoodleSlide.Doodle -> {
-                        val bmp = remember(slide.item.id, slide.item.createdAtMillis) {
-                            MediaHelper.decodeBase64ToBitmap(slide.item.imageBase64)
-                        }
                         Column(modifier = Modifier.fillMaxWidth()) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .aspectRatio(frameRatio)
-                                    .clip(RoundedCornerShape(20.dp))
-                                    .background(Color(MediaHelper.DOODLE_BG_COLOR))
-                                    .border(1.dp, Color(0xFFF0DCE6), RoundedCornerShape(20.dp))
-                            ) {
-                                if (bmp != null) {
-                                    Image(
-                                        bitmap = bmp.asImageBitmap(),
-                                        contentDescription = slide.item.note.ifBlank { "Son çizim" },
-                                        contentScale = ContentScale.Fit,
-                                        modifier = Modifier.fillMaxSize()
-                                    )
-                                }
-                                Surface(
-                                    shape = RoundedCornerShape(14.dp),
-                                    color = Color(0xAA1F1926),
-                                    modifier = Modifier
-                                        .align(Alignment.BottomStart)
-                                        .padding(8.dp)
-                                ) {
-                                    Text(
-                                        text = if (slide.item.isMine) "Sen" else slide.item.senderName,
-                                        style = MaterialTheme.typography.labelSmall.copy(
-                                            color = Color.White,
-                                            fontWeight = FontWeight.Bold
-                                        ),
-                                        maxLines = 1,
-                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
-                                    )
-                                }
-                                Surface(
-                                    onClick = { onToggleFavorite(slide.item.id) },
-                                    shape = CircleShape,
-                                    color = Color.White.copy(alpha = 0.92f),
-                                    shadowElevation = 4.dp,
-                                    modifier = Modifier
-                                        .align(Alignment.TopEnd)
-                                        .padding(10.dp)
-                                        .size(36.dp)
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            imageVector = if (slide.item.isFavorite) IkappIcons.Heart else IkappIcons.HeartOutline,
-                                            contentDescription = if (slide.item.isFavorite) "Favoriden çıkar" else "Favorile",
-                                            tint = accentColor,
-                                            modifier = Modifier.size(19.dp)
-                                        )
-                                    }
-                                }
-                            }
+                            HomeDoodleFrame(
+                                doodle = slide.item,
+                                badgeText = if (slide.item.isMine) "Sen" else slide.item.senderName,
+                                aspectRatio = frameRatio,
+                                accentColor = accentColor,
+                                onToggleFavorite = { onToggleFavorite(slide.item.id) },
+                                modifier = Modifier.fillMaxWidth()
+                            )
                             if (slide.item.note.isNotBlank()) {
                                 Spacer(Modifier.height(8.dp))
                                 Text(
@@ -1967,6 +1919,131 @@ internal fun HomePhotoFrame(
                         Toast.makeText(
                             context,
                             if (ok) "Fotoğraf galeriye kaydedildi ✓" else "Fotoğraf kaydedilemedi.",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                }
+            },
+            shape = CircleShape,
+            color = Color.White.copy(alpha = 0.92f),
+            shadowElevation = 3.dp,
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(8.dp)
+                .size(34.dp)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = IkappIcons.Download,
+                    contentDescription = "Galeriye kaydet",
+                    tint = InkPrimary,
+                    modifier = Modifier.size(17.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun HomeDoodleFrame(
+    doodle: DoodleItem,
+    badgeText: String,
+    aspectRatio: Float,
+    accentColor: Color,
+    onToggleFavorite: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val bmp = remember(doodle.id, doodle.createdAtMillis) {
+        MediaHelper.decodeBase64ToBitmap(doodle.imageBase64)
+    }
+    val context = LocalContext.current
+    val saveScope = rememberCoroutineScope()
+    val savePermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            saveScope.launch {
+                val ok = withContext(Dispatchers.IO) {
+                    MediaHelper.saveBase64ImageToGallery(context, doodle.imageBase64, "ikapp_doodle")
+                }
+                Toast.makeText(
+                    context,
+                    if (ok) "Çizim galeriye kaydedildi ✓" else "Çizim kaydedilemedi.",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        } else {
+            Toast.makeText(context, "Kaydetmek için depolama izni gerekiyor.", Toast.LENGTH_SHORT).show()
+        }
+    }
+    Box(
+        modifier = modifier
+            .aspectRatio(aspectRatio)
+            .clip(RoundedCornerShape(20.dp))
+            .background(Color(MediaHelper.DOODLE_BG_COLOR))
+            .border(1.dp, Color(0xFFF0DCE6), RoundedCornerShape(20.dp))
+    ) {
+        if (bmp != null) {
+            Image(
+                bitmap = bmp.asImageBitmap(),
+                contentDescription = doodle.note.ifBlank { "Son çizim" },
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = Color(0xAA1F1926),
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .padding(8.dp)
+        ) {
+            Text(
+                text = badgeText,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    color = Color.White,
+                    fontWeight = FontWeight.Bold
+                ),
+                maxLines = 1,
+                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+            )
+        }
+        Surface(
+            onClick = onToggleFavorite,
+            shape = CircleShape,
+            color = Color.White.copy(alpha = 0.92f),
+            shadowElevation = 3.dp,
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(8.dp)
+                .size(34.dp)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = if (doodle.isFavorite) IkappIcons.Heart else IkappIcons.HeartOutline,
+                    contentDescription = if (doodle.isFavorite) "Favoriden çıkar" else "Favorile",
+                    tint = accentColor,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+        Surface(
+            onClick = {
+                val needsLegacyPerm = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
+                    ContextCompat.checkSelfPermission(
+                        context,
+                        Manifest.permission.WRITE_EXTERNAL_STORAGE
+                    ) != PackageManager.PERMISSION_GRANTED
+                if (needsLegacyPerm) {
+                    savePermLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                } else {
+                    saveScope.launch {
+                        val ok = withContext(Dispatchers.IO) {
+                            MediaHelper.saveBase64ImageToGallery(context, doodle.imageBase64, "ikapp_doodle")
+                        }
+                        Toast.makeText(
+                            context,
+                            if (ok) "Çizim galeriye kaydedildi ✓" else "Çizim kaydedilemedi.",
                             Toast.LENGTH_SHORT
                         ).show()
                     }

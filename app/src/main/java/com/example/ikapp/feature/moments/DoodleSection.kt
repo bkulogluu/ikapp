@@ -1,8 +1,14 @@
 package com.example.ikapp.feature.moments
 
+import android.Manifest
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
+import android.content.pm.PackageManager
 import android.os.Build
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -58,10 +64,12 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -94,7 +102,9 @@ import com.example.ikapp.widget.IkappDoodleWidgetProvider
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private val BrushPalette = listOf(
     Color(0xFFEF7479),
@@ -126,6 +136,7 @@ fun DoodleTabContent(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
 
     val strokes = remember { mutableStateListOf<DoodleStroke>() }
@@ -135,6 +146,8 @@ fun DoodleTabContent(
     var normalizedWidth by remember { mutableFloatStateOf(0.024f) }
     var isFullscreen by remember { mutableStateOf(false) }
     var previewDoodleId by remember { mutableStateOf<String?>(null) }
+    var pendingSaveDoodle by remember { mutableStateOf<DoodleItem?>(null) }
+    var fullscreenFeedback by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
     var note by remember { mutableStateOf("") }
     var sending by remember { mutableStateOf(false) }
     var statusMsg by remember { mutableStateOf<String?>(null) }
@@ -142,6 +155,61 @@ fun DoodleTabContent(
     var widgetMsg by remember { mutableStateOf<String?>(null) }
     var strokeVersion by remember { mutableIntStateOf(0) }
     var viewportRevision by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(fullscreenFeedback) {
+        if (fullscreenFeedback != null) {
+            kotlinx.coroutines.delay(2400L)
+            fullscreenFeedback = null
+        }
+    }
+
+    fun performGallerySave(item: DoodleItem) {
+        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+        scope.launch {
+            val saved = withContext(Dispatchers.IO) {
+                MediaHelper.saveBase64ImageToGallery(context, item.imageBase64, "ikapp_doodle")
+            }
+            val msg = if (saved) "Çizim galeriye kaydedildi ✓" else "Çizim galeriye kaydedilemedi."
+            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+            isError = !saved
+            statusMsg = msg
+            if (previewDoodleId != null) {
+                fullscreenFeedback = msg to !saved
+            }
+        }
+    }
+
+    val storagePermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val item = pendingSaveDoodle
+        pendingSaveDoodle = null
+        if (granted && item != null) {
+            performGallerySave(item)
+        } else {
+            val msg = "Kaydetmek için depolama izni gerekiyor."
+            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+            isError = true
+            statusMsg = msg
+            if (previewDoodleId != null) {
+                fullscreenFeedback = msg to true
+            }
+        }
+    }
+
+    val saveDoodleToGalleryAction: (DoodleItem) -> Unit = { item ->
+        val needsLegacyPerm = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.WRITE_EXTERNAL_STORAGE
+            ) != PackageManager.PERMISSION_GRANTED
+        if (needsLegacyPerm) {
+            pendingSaveDoodle = item
+            storagePermLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        } else {
+            performGallerySave(item)
+        }
+    }
 
     val allDoodles = remember(doodles, latestDoodle) {
         if (doodles.isNotEmpty()) doodles else listOfNotNull(latestDoodle)
@@ -235,6 +303,7 @@ fun DoodleTabContent(
                         item = item,
                         timeLabel = timeFormatter.format(Date(item.createdAtMillis)),
                         onOpenPreview = { previewDoodleId = item.id },
+                        onSaveToGallery = { saveDoodleToGalleryAction(item) },
                         onToggleFavorite = {
                             scope.launch { onToggleFavorite(item.id) }
                         }
@@ -336,6 +405,25 @@ fun DoodleTabContent(
                                 contentDescription = if (effectiveLatest.isFavorite) "Favoriden çıkar" else "Favorile",
                                 tint = PrimaryCoral,
                                 modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                    Surface(
+                        onClick = { saveDoodleToGalleryAction(effectiveLatest) },
+                        shape = CircleShape,
+                        color = Color.White.copy(alpha = 0.92f),
+                        shadowElevation = 4.dp,
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(10.dp)
+                            .size(38.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = IkappIcons.Download,
+                                contentDescription = "Galeriye kaydet",
+                                tint = InkPrimary,
+                                modifier = Modifier.size(19.dp)
                             )
                         }
                     }
@@ -565,6 +653,7 @@ fun DoodleTabContent(
                                     item = item,
                                     timeLabel = timeFormatter.format(Date(item.createdAtMillis)),
                                     onOpenPreview = { previewDoodleId = item.id },
+                                    onSaveToGallery = { saveDoodleToGalleryAction(item) },
                                     onToggleFavorite = {
                                         scope.launch { onToggleFavorite(item.id) }
                                     },
@@ -582,15 +671,20 @@ fun DoodleTabContent(
         } // end if (!showFavoritesOnly)
     }
 
-    // Tam Ekran Çizim Görüntüleyici (Yakınlaştırma + Favori Kalp Butonu)
+    // Tam Ekran Çizim Görüntüleyici (Yakınlaştırma + İndir + Favori Kalp Butonu)
     if (previewDoodle != null) {
         FullscreenDoodleViewerDialog(
             item = previewDoodle,
             timeLabel = timeFormatter.format(Date(previewDoodle.createdAtMillis)),
+            feedback = fullscreenFeedback,
+            onSaveToGallery = { saveDoodleToGalleryAction(previewDoodle) },
             onToggleFavorite = {
                 scope.launch { onToggleFavorite(previewDoodle.id) }
             },
-            onDismiss = { previewDoodleId = null }
+            onDismiss = {
+                previewDoodleId = null
+                fullscreenFeedback = null
+            }
         )
     }
 
@@ -988,6 +1082,7 @@ private fun DoodleArchiveTile(
     item: DoodleItem,
     timeLabel: String,
     onOpenPreview: () -> Unit,
+    onSaveToGallery: () -> Unit,
     onToggleFavorite: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -1037,6 +1132,25 @@ private fun DoodleArchiveTile(
                     )
                 }
             }
+            Surface(
+                onClick = onSaveToGallery,
+                shape = CircleShape,
+                color = Color.White.copy(alpha = 0.92f),
+                shadowElevation = 2.dp,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(6.dp)
+                    .size(30.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = IkappIcons.Download,
+                        contentDescription = "Galeriye kaydet",
+                        tint = InkPrimary,
+                        modifier = Modifier.size(15.dp)
+                    )
+                }
+            }
         }
         Text(
             text = if (item.isMine) "Sen" else item.senderName,
@@ -1061,6 +1175,7 @@ private fun DoodleHistoryFullCard(
     item: DoodleItem,
     timeLabel: String,
     onOpenPreview: () -> Unit,
+    onSaveToGallery: () -> Unit,
     onToggleFavorite: () -> Unit
 ) {
     val bmp = remember(item.id, item.createdAtMillis) {
@@ -1084,16 +1199,29 @@ private fun DoodleHistoryFullCard(
                     style = MaterialTheme.typography.labelSmall.copy(color = InkSecondary)
                 )
             }
-            IconButton(
-                onClick = onToggleFavorite,
-                modifier = Modifier.size(34.dp)
-            ) {
-                Icon(
-                    imageVector = if (item.isFavorite) IkappIcons.Heart else IkappIcons.HeartOutline,
-                    contentDescription = if (item.isFavorite) "Favoriden çıkar" else "Favorile",
-                    tint = PrimaryCoral,
-                    modifier = Modifier.size(21.dp)
-                )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(
+                    onClick = onSaveToGallery,
+                    modifier = Modifier.size(34.dp)
+                ) {
+                    Icon(
+                        imageVector = IkappIcons.Download,
+                        contentDescription = "Galeriye kaydet",
+                        tint = InkPrimary,
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+                IconButton(
+                    onClick = onToggleFavorite,
+                    modifier = Modifier.size(34.dp)
+                ) {
+                    Icon(
+                        imageVector = if (item.isFavorite) IkappIcons.Heart else IkappIcons.HeartOutline,
+                        contentDescription = if (item.isFavorite) "Favoriden çıkar" else "Favorile",
+                        tint = PrimaryCoral,
+                        modifier = Modifier.size(21.dp)
+                    )
+                }
             }
         }
         Spacer(Modifier.height(8.dp))
@@ -1129,6 +1257,8 @@ private fun DoodleHistoryFullCard(
 private fun FullscreenDoodleViewerDialog(
     item: DoodleItem,
     timeLabel: String,
+    feedback: Pair<String, Boolean>?,
+    onSaveToGallery: () -> Unit,
     onToggleFavorite: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -1198,6 +1328,21 @@ private fun FullscreenDoodleViewerDialog(
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Surface(
+                        onClick = onSaveToGallery,
+                        shape = CircleShape,
+                        color = Color.White.copy(alpha = 0.18f),
+                        modifier = Modifier.size(40.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = IkappIcons.Download,
+                                contentDescription = "Galeriye kaydet",
+                                tint = Color.White,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+                    }
+                    Surface(
                         onClick = onToggleFavorite,
                         shape = CircleShape,
                         color = Color.White.copy(alpha = 0.18f),
@@ -1227,6 +1372,25 @@ private fun FullscreenDoodleViewerDialog(
                             )
                         }
                     }
+                }
+            }
+
+            if (feedback != null) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = if (feedback.second) ErrorRose else SuccessGreen,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 68.dp, start = 20.dp, end = 20.dp)
+                ) {
+                    Text(
+                        text = feedback.first,
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold
+                        ),
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                    )
                 }
             }
 
